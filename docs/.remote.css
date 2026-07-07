@@ -1,0 +1,17 @@
+
+/* ================= remote console (GitHub Pages) extras ================= */
+#connbar{display:flex;align-items:center;gap:10px;padding:5px 12px;background:#05070b;
+  border-bottom:1px solid var(--edge);font-size:12px;position:sticky;top:0;z-index:20}
+#connbar .cb-spacer{flex:1}
+#connbar input{background:#0a0e14;border:1px solid var(--edge);color:var(--txt);border-radius:5px;padding:3px 7px}
+#connbar a{text-decoration:none}
+.conn{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60vw}
+.conn.on{color:var(--ok)} .conn.off{color:var(--bad)}
+body.offline .grid{opacity:.35;filter:grayscale(.6);pointer-events:none}
+#offline{display:none;position:fixed;inset:0;z-index:100;background:#0b0f16f2;
+  align-items:center;justify-content:center;padding:20px}
+#offline .off-card{max-width:540px;text-align:center;background:var(--panel);
+  border:1px solid var(--edge);border-radius:12px;padding:30px 26px}
+#offline h1{font-size:20px;margin:0 0 12px}
+#offline pre{background:#05070b;border:1px solid var(--edge);border-radius:6px;
+  padding:11px;overflow-x:auto;color:var(--accent);text-align:left}

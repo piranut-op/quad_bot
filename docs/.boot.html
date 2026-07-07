@@ -1,0 +1,23 @@
+<script>
+window.API_BASE = (localStorage.getItem('quadbot_api') || 'http://127.0.0.1:8080').replace(/\/$/,'');
+document.getElementById('api-in').value = window.API_BASE;
+document.getElementById('off-api').textContent = window.API_BASE;
+document.getElementById('api-set').onclick = function(){
+  var v = document.getElementById('api-in').value.trim().replace(/\/$/,'');
+  localStorage.setItem('quadbot_api', v); location.reload();
+};
+var appLoaded = false;
+function boot(){
+  fetch(window.API_BASE + '/api/config', {cache:'no-store'})
+    .then(function(r){ return r.json(); })
+    .then(function(cfg){
+      window.CFG = cfg;
+      document.getElementById('offline').style.display = 'none';
+      if(!appLoaded){ appLoaded = true; var s=document.createElement('script'); s.src='app.js'; document.body.appendChild(s); }
+    })
+    .catch(function(){
+      if(!appLoaded){ document.getElementById('offline').style.display = 'flex'; setTimeout(boot, 2000); }
+    });
+}
+boot();
+</script>

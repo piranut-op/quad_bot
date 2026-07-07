@@ -1,0 +1,14 @@
+<div id="connbar">
+  <span id="conn" class="conn off">● connecting…</span>
+  <span class="cb-spacer"></span>
+  <label>Robot&nbsp;API:&nbsp;<input id="api-in" type="text" size="22" placeholder="http://127.0.0.1:8080"/></label>
+  <button id="api-set" class="btn sm">Connect</button>
+  <a class="btn sm" href="index.html">← project page</a>
+</div>
+<div id="offline"><div class="off-card">
+  <h1>🐕‍🦺 Quad-Bot Console — OFFLINE</h1>
+  <p>This console drives a Quad-Bot running on <b><span id="off-api"></span></b>.</p>
+  <p>Start it on that machine and this page connects automatically:</p>
+  <pre>ros2 launch quadruped_bringup system.launch.py</pre>
+  <p class="muted">Robot on another machine? Put its address (http://IP:8080) in the bar up top.</p>
+</div></div>

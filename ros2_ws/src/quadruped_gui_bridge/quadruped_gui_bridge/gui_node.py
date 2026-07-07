@@ -284,9 +284,26 @@ def create_app(bridge):
                 template_folder=os.path.join(ROOT, "app", "gui", "templates"),
                 static_folder=os.path.join(ROOT, "app", "gui", "static"))
 
+    # CORS: let a page served from elsewhere (e.g. a GitHub Pages console) talk to
+    # this locally-running backend. Harmless for the same-origin local page.
+    @app.after_request
+    def _cors(resp):
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        # Chrome "Private Network Access": a public (https) page reaching localhost
+        if request.headers.get("Access-Control-Request-Private-Network"):
+            resp.headers["Access-Control-Allow-Private-Network"] = "true"
+        return resp
+
     @app.route("/")
     def index():
         return render_template("index.html", cfg=CFG)
+
+    @app.route("/api/config")
+    def api_config():
+        # lets a static (no-Jinja) console fetch CFG instead of having it injected
+        return jsonify(CFG)
 
     @app.route("/api/state")
     def state():

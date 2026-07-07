@@ -62,6 +62,35 @@ at `http://127.0.0.1:8080`. **Ctrl+C** stops everything.
 
 ---
 
+## Web console via GitHub Pages (optional)
+
+`docs/` is a static site you can host on **GitHub Pages** — a public front door
+that stays up even when nothing is running:
+
+- **Landing page** (`docs/index.html`) → `https://<you>.github.io/quad_bot/` —
+  overview + Quickstart + links. Always works.
+- **Live console** (`docs/console.html`) → same page you get locally, but hosted.
+  It shows an **OFFLINE** screen until you run the launch on your machine, then
+  connects to your local `http://127.0.0.1:8080` and drives the robot. (The backend
+  serves CORS + `/api/config` so a hosted page can talk to your local launch;
+  verified end-to-end.) Point it at another machine via the address bar up top.
+
+**Enable it once** (repo → **Settings → Pages** → *Deploy from a branch* →
+`main` / `/docs`), or:
+```bash
+gh api -X POST repos/<you>/quad_bot/pages -f 'source[branch]=main' -f 'source[path]=/docs'
+```
+
+> **Caveat:** browsers only allow an HTTPS page → `http://127.0.0.1` on the **same
+> machine** (localhost security exception). For a robot on a *different* machine
+> you'd need an HTTPS tunnel (ngrok / Cloudflare Tunnel) and point the console at
+> that URL. For same-machine use the auto-opened local page is simplest; the Pages
+> console is the shareable public version.
+
+Edited the GUI? Re-sync the hosted copy with `bash docs/sync.sh`.
+
+---
+
 ## Run — hybrid ROS 2 architecture (primary)
 
 The system now runs as a **hybrid ROS 2 (Humble) architecture**: the MuJoCo

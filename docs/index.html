@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Quad-Bot — Dynamic Quadruped Operator System</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--edge:#2b3446;--txt:#c9d4e3;--muted:#7d8a9c;
+        --accent:#3fb6ff;--accent2:#2b8fd6;--ok:#39d353}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font:15px/1.6 -apple-system,Segoe UI,Roboto,sans-serif}
+  a{color:var(--accent)}
+  .wrap{max-width:860px;margin:0 auto;padding:48px 20px 80px}
+  .hero{text-align:center;padding:24px 0 8px}
+  .hero h1{font-size:40px;margin:.2em 0}
+  .hero .tag{color:var(--muted);font-size:18px}
+  .cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:28px 0}
+  .btn{display:inline-block;padding:12px 22px;border-radius:10px;font-weight:700;
+       text-decoration:none;border:1px solid var(--edge)}
+  .btn.primary{background:var(--accent2);color:#fff;border-color:var(--accent)}
+  .btn.ghost{background:var(--panel);color:var(--txt)}
+  .card{background:var(--panel);border:1px solid var(--edge);border-radius:12px;
+        padding:20px 24px;margin:18px 0}
+  .card h2{font-size:18px;margin:.2em 0 .6em}
+  pre{background:#05070b;border:1px solid var(--edge);border-radius:8px;
+      padding:14px;overflow-x:auto;color:var(--accent);font-size:13px}
+  ul{padding-left:20px} li{margin:4px 0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:640px){.grid2{grid-template-columns:1fr}}
+  .note{color:var(--muted);font-size:14px}
+  code{background:#05070b;border:1px solid var(--edge);border-radius:4px;padding:1px 5px}
+  footer{text-align:center;color:var(--muted);font-size:13px;margin-top:40px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="hero">
+    <h1>🐕‍🦺 Quad-Bot</h1>
+    <div class="tag">A dynamic quadruped built from scratch in MuJoCo — with a full
+      web operator console: teleop, live camera + LiDAR, mapping, waypoint missions,
+      obstacle avoidance, follow mode, self-right, and map-once / navigate-forever.</div>
+    <div class="cta">
+      <a class="btn primary" href="console.html">▶ Open the live console</a>
+      <a class="btn ghost" href="https://github.com/piranut-op/quad_bot">★ View on GitHub</a>
+    </div>
+    <div class="note">The console is live only while a Quad-Bot is running on your
+      machine — otherwise it shows an OFFLINE screen. Here's how to start one 👇</div>
+  </div>
+
+  <div class="card">
+    <h2>Run it yourself (clone &amp; go)</h2>
+    <p>You run your <b>own</b> copy — the whole simulator + robot model ships in the
+      repo. Prereqs: Ubuntu 22.04 + <a href="https://docs.ros.org/en/humble/Installation.html">ROS 2 Humble</a>.</p>
+<pre>sudo apt install python3-colcon-common-extensions \
+  ros-humble-slam-toolbox ros-humble-nav2-map-server ros-humble-nav2-amcl \
+  ros-humble-nav2-costmap-2d ros-humble-nav2-lifecycle-manager
+
+git clone https://github.com/piranut-op/quad_bot && cd quad_bot
+pip install -r requirements.txt
+cd ros2_ws &amp;&amp; colcon build --merge-install &amp;&amp; cd ..
+
+source /opt/ros/humble/setup.bash
+source ros2_ws/install/setup.bash
+export QUADBOT_ROOT=$(pwd)
+ros2 launch quadruped_bringup system.launch.py</pre>
+    <p class="note">The MuJoCo window opens and the console auto-opens at
+      <code>http://127.0.0.1:8080</code>. This page's
+      <a href="console.html">live console</a> talks to that same address.</p>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Drive it</h2>
+      <ul>
+        <li>Dual virtual joysticks + keyboard (WASD/QE)</li>
+        <li>Live onboard camera (ArUco overlay) + 2-D LiDAR</li>
+        <li>Gait / speed / body-pose control, e-stop</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Autonomy</h2>
+      <ul>
+        <li>Build maps (SLAM) → save → reload &amp; navigate</li>
+        <li>Waypoint missions, patrol, inspect, no-go zones</li>
+        <li>Static + moving obstacle avoidance, follow, return-home</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Why isn't the console just hosted here?</h2>
+    <p class="note">This page is static (GitHub Pages). The console is a live
+      Flask + ROS 2 backend — camera, telemetry, and motor commands run on
+      <i>your</i> machine. So this page hosts the <b>interface</b>, and it connects
+      to the backend <b>you</b> launch locally. Nothing to configure: launch the
+      robot, open the console, drive. A robot on another machine? point the console
+      at <code>http://its-IP:8080</code>.</p>
+  </div>
+
+  <footer>Built from scratch · MuJoCo · ROS 2 Humble ·
+    <a href="https://github.com/piranut-op/quad_bot">github.com/piranut-op/quad_bot</a></footer>
+</div>
+</body>
+</html>

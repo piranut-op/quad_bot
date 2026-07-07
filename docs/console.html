@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Quad-Bot Operator Console</title>
+  <link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+<div id="connbar">
+  <span id="conn" class="conn off">● connecting…</span>
+  <span class="cb-spacer"></span>
+  <label>Robot&nbsp;API:&nbsp;<input id="api-in" type="text" size="22" placeholder="http://127.0.0.1:8080"/></label>
+  <button id="api-set" class="btn sm">Connect</button>
+  <a class="btn sm" href="index.html">← project page</a>
+</div>
+<div id="offline"><div class="off-card">
+  <h1>🐕‍🦺 Quad-Bot Console — OFFLINE</h1>
+  <p>This console drives a Quad-Bot running on <b><span id="off-api"></span></b>.</p>
+  <p>Start it on that machine and this page connects automatically:</p>
+  <pre>ros2 launch quadruped_bringup system.launch.py</pre>
+  <p class="muted">Robot on another machine? Put its address (http://IP:8080) in the bar up top.</p>
+</div></div>
+
+<header class="topbar">
+  <div class="brand">🐕‍🦺 QUAD-BOT <span>Operator Console</span></div>
+  <div class="top-controls">
+    <button id="btn-power" class="btn pill">⏻ POWER</button>
+    <button id="btn-estop" class="btn estop">■ E-STOP</button>
+    <div class="modeset" id="modeset">
+      <button class="btn mode" data-mode="idle">Idle</button>
+      <button class="btn mode" data-mode="stand">Stand</button>
+      <button class="btn mode" data-mode="teleop">Teleop</button>
+      <button class="btn mode" data-mode="auto">Autonomous</button>
+      <button class="btn mode" data-mode="follow">Follow</button>
+    </div>
+    <button id="btn-report" class="btn">📄 Open Report</button>
+  </div>
+</header>
+
+<main class="grid">
+  <!-- ============ LEFT: camera + lidar ============ -->
+  <section class="col-left">
+    <div class="panel">
+      <div class="panel-h">CAMERA <span class="muted" id="cam-fps"></span>
+        <span class="spacer"></span>
+        <button class="btn sm" id="btn-snap">📷 Snapshot</button>
+        <button class="btn sm" id="btn-rec">⏺ Record</button>
+        <label class="chk"><input type="checkbox" id="chk-aruco" checked/> ArUco</label>
+      </div>
+      <div class="cam-wrap">
+        <img id="cam" src="/api/camera" alt="camera"/>
+        <div id="cam-badge" class="cam-badge"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">LiDAR <span class="muted">2-D scan (body frame)</span>
+        <span class="spacer"></span><span id="prox" class="prox">●</span></div>
+      <canvas id="lidar" width="300" height="300"></canvas>
+    </div>
+  </section>
+
+  <!-- ============ CENTER: map ============ -->
+  <section class="col-mid">
+    <div class="panel tall">
+      <div class="panel-h">MAP <span class="muted">occupancy · pose · path · waypoints · zones</span>
+        <span class="spacer"></span>
+        <div class="tool-tabs">
+          <button class="btn sm tool active" data-tool="waypoint">＋ Waypoint</button>
+          <button class="btn sm tool" data-tool="zone">▭ No-go zone</button>
+          <button class="btn sm tool" data-tool="pan">✋ View</button>
+        </div>
+      </div>
+      <canvas id="map" width="720" height="600"></canvas>
+      <div class="map-actions">
+        <button class="btn sm" id="wp-exec">▶ Execute</button>
+        <button class="btn sm" id="wp-pause">⏸ Pause</button>
+        <button class="btn sm" id="wp-resume">⏯ Resume</button>
+        <button class="btn sm" id="wp-abort">⏹ Abort</button>
+        <label class="chk"><input type="checkbox" id="wp-patrol"/> Patrol loop</label>
+        <span class="spacer"></span>
+        <button class="btn sm" id="wp-clear">🗑 Clear WPs</button>
+        <button class="btn sm" id="zone-clear">🗑 Clear zones</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">MAP MANAGER
+        <span class="spacer"></span><span class="muted" id="mm-mode">–</span></div>
+      <div class="mm-row" id="mm-maprow">
+        <button class="btn sm" id="mm-explore">🧭 Explore &amp; Map</button>
+        <span class="muted" id="mm-cover">coverage –</span>
+        <span class="spacer"></span>
+        <span class="muted" id="mm-loc"></span>
+      </div>
+      <div class="mm-row">
+        <input type="text" id="mm-name" placeholder="map name…" maxlength="24"/>
+        <button class="btn sm" id="mm-save">💾 Save</button>
+        <span class="spacer"></span>
+        <select id="mm-list" title="saved maps"></select>
+        <button class="btn sm" id="mm-load">📂 Load</button>
+        <button class="btn sm" id="mm-del">🗑</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ RIGHT: telemetry + controls + log ============ -->
+  <section class="col-right">
+    <div class="panel">
+      <div class="panel-h">TELEMETRY</div>
+      <div class="telemetry" id="telemetry"></div>
+      <div class="battery"><div id="batt-fill" class="battery-fill"></div><span id="batt-txt">--</span></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">DRIVE</div>
+      <div class="gaits" id="gaits"></div>
+      <div class="slider-row"><label>Speed</label>
+        <input type="range" id="sp-speed" min="0" max="100" value="70"/><span id="sp-speed-v">70%</span></div>
+      <div class="joysticks" id="joysticks">
+        <div class="joy" id="joy-left" data-stick="L">
+          <div class="joy-title">MOVE</div>
+          <svg class="joy-svg" viewBox="0 0 100 100">
+            <circle class="joy-outer" cx="50" cy="50" r="47"/>
+            <line class="joy-cross" x1="50" y1="12" x2="50" y2="88"/>
+            <line class="joy-cross" x1="12" y1="50" x2="88" y2="50"/>
+            <circle class="joy-knob" cx="50" cy="50" r="19"/>
+          </svg>
+          <div class="joy-read" id="joy-left-read">vx 0.00 · vy 0.00</div>
+        </div>
+        <div class="joy" id="joy-right" data-stick="R">
+          <div class="joy-title">TURN</div>
+          <svg class="joy-svg" viewBox="0 0 100 100">
+            <circle class="joy-outer" cx="50" cy="50" r="47"/>
+            <line class="joy-cross" x1="12" y1="50" x2="88" y2="50"/>
+            <circle class="joy-knob" cx="50" cy="50" r="19"/>
+          </svg>
+          <div class="joy-read" id="joy-right-read">yaw 0.00</div>
+        </div>
+      </div>
+      <div class="dpad">
+        <button class="btn dp" data-k="Q">⟲</button>
+        <button class="btn dp" data-k="W">▲</button>
+        <button class="btn dp" data-k="E">⟳</button>
+        <button class="btn dp" data-k="A">◀</button>
+        <button class="btn dp" data-k=" ">■</button>
+        <button class="btn dp" data-k="D">▶</button>
+        <span></span>
+        <button class="btn dp" data-k="S">▼</button>
+        <span></span>
+      </div>
+      <label class="chk big"><input type="checkbox" id="chk-careful"/> Careful mode (slow + low)</label>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">BODY POSE</div>
+      <div class="slider-row"><label>Height</label><input type="range" id="ps-h"/><span id="ps-h-v"></span></div>
+      <div class="slider-row"><label>Roll</label><input type="range" id="ps-r"/><span id="ps-r-v"></span></div>
+      <div class="slider-row"><label>Pitch</label><input type="range" id="ps-p"/><span id="ps-p-v"></span></div>
+      <div class="slider-row"><label>Yaw</label><input type="range" id="ps-y"/><span id="ps-y-v"></span></div>
+      <button class="btn sm" id="ps-reset">Reset pose</button>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">BEHAVIORS</div>
+      <div class="behaviors">
+        <button class="btn" data-beh="stand">Stand Up</button>
+        <button class="btn" data-beh="sit">Sit / Lie</button>
+        <button class="btn" data-beh="self_right">Self-Right</button>
+        <button class="btn" data-beh="home">Return Home</button>
+      </div>
+    </div>
+
+    <div class="panel grow">
+      <div class="panel-h">STATUS LOG</div>
+      <div id="log" class="log"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+window.API_BASE = (localStorage.getItem('quadbot_api') || 'http://127.0.0.1:8080').replace(/\/$/,'');
+document.getElementById('api-in').value = window.API_BASE;
+document.getElementById('off-api').textContent = window.API_BASE;
+document.getElementById('api-set').onclick = function(){
+  var v = document.getElementById('api-in').value.trim().replace(/\/$/,'');
+  localStorage.setItem('quadbot_api', v); location.reload();
+};
+var appLoaded = false;
+function boot(){
+  fetch(window.API_BASE + '/api/config', {cache:'no-store'})
+    .then(function(r){ return r.json(); })
+    .then(function(cfg){
+      window.CFG = cfg;
+      document.getElementById('offline').style.display = 'none';
+      if(!appLoaded){ appLoaded = true; var s=document.createElement('script'); s.src='app.js'; document.body.appendChild(s); }
+    })
+    .catch(function(){
+      if(!appLoaded){ document.getElementById('offline').style.display = 'flex'; setTimeout(boot, 2000); }
+    });
+}
+boot();
+</script>
+</body>
+</html>

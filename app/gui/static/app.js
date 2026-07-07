@@ -2,10 +2,16 @@
 // Quad-Bot operator console client. Polls /api/state + /api/lidar + /api/map,
 // streams the camera as an <img> MJPEG, and POSTs operator commands to /api/cmd.
 const $ = s => document.querySelector(s);
-const post = (body) => fetch("/api/cmd", {method:"POST", headers:{"Content-Type":"application/json"},
+// API base: "" = same-origin (the local Flask page). A remote console (GitHub
+// Pages) sets window.API_BASE = "http://127.0.0.1:8080" so every call targets the
+// locally-running backend.
+const API = (typeof window !== "undefined" && window.API_BASE) || "";
+const post = (body) => fetch(API+"/api/cmd", {method:"POST", headers:{"Content-Type":"application/json"},
                                           body:JSON.stringify(body)}).catch(()=>{});
-const jpost = (url, body) => fetch(url, {method:"POST", headers:{"Content-Type":"application/json"},
+const jpost = (url, body) => fetch(API+url, {method:"POST", headers:{"Content-Type":"application/json"},
                                         body:JSON.stringify(body||{})}).then(r=>r.json()).catch(()=>({}));
+// the camera <img> streams from the API base (local: unchanged "/api/camera")
+{ const _cam = document.getElementById("cam"); if(_cam) _cam.src = API + "/api/camera"; }
 
 let S = {};                       // latest telemetry
 const EXT = CFG.mapping.size_m;   // [xmin,xmax,ymin,ymax]
@@ -116,7 +122,7 @@ document.querySelectorAll(".joy").forEach(el=>{
 $("#btn-power").onclick = ()=> post({power: !(S.power)});
 function toggleEstop(force){ const on = force!==undefined ? force : !(S.estop); post({estop:on}); }
 $("#btn-estop").onclick = ()=> toggleEstop();
-$("#btn-report").onclick = async ()=>{ const r=await jpost("/api/report"); if(r.ok) window.open(r.path,"_blank"); else alert("No report yet - run or finish a mission first."); };
+$("#btn-report").onclick = async ()=>{ const r=await jpost("/api/report"); if(r.ok) window.open(API+r.path,"_blank"); else alert("No report yet - run or finish a mission first."); };
 document.querySelectorAll(".mode").forEach(b=> b.onclick=()=>{
   const md=b.dataset.mode;
   if(md==="stand") post({behavior:"stand"}); else post({mode:md});
@@ -173,7 +179,7 @@ $("#zone-clear").onclick=()=>jpost("/api/zones",{op:"clear"});
 $("#wp-patrol").onchange=e=>post({mission:"patrol", patrol:e.target.checked});
 
 // ---------------- map manager (save / load / delete / explore) ----------------
-const jget = (url)=> fetch(url).then(r=>r.json()).catch(()=>({}));
+const jget = (url)=> fetch(API+url).then(r=>r.json()).catch(()=>({}));
 let exploring = false;
 async function refreshMaps(){
   const r = await jget("/api/maps");
@@ -224,7 +230,7 @@ mapC.addEventListener("mouseup", ev=>{
 function W2C(c,x,y){ return [ (x-EXT[0])/(EXT[1]-EXT[0])*c.width, (EXT[3]-y)/(EXT[3]-EXT[2])*c.height ]; }
 
 let MAP=null;
-async function pollMap(){ try{ MAP=await (await fetch("/api/map")).json(); }catch(e){} }
+async function pollMap(){ try{ MAP=await (await fetch(API+"/api/map")).json(); }catch(e){} }
 function drawMap(){
   const c=mapC, g=mx; g.clearRect(0,0,c.width,c.height);
   // occupancy grid image (if ready)
@@ -277,7 +283,7 @@ function drawMap(){
 // ---------------- lidar panel ----------------
 const lidC=$("#lidar"), lx=lidC.getContext("2d");
 let SCAN=null;
-async function pollLidar(){ try{ SCAN=await (await fetch("/api/lidar")).json(); }catch(e){} }
+async function pollLidar(){ try{ SCAN=await (await fetch(API+"/api/lidar")).json(); }catch(e){} }
 function drawLidar(){
   const c=lidC, g=lx, cx=c.width/2, cy=c.height/2; g.clearRect(0,0,c.width,c.height);
   g.fillStyle="#0a0e14"; g.fillRect(0,0,c.width,c.height);
@@ -343,13 +349,25 @@ function telem(){
      S.markers.map(m=>`<span class="tag">ID ${m}</span>`).join("")+"<span class='muted'>marker</span>":"";
 }
 async function pollLog(){
-  try{ const ev=await (await fetch("/api/events")).json();
+  try{ const ev=await (await fetch(API+"/api/events")).json();
     $("#log").innerHTML = ev.slice(-40).map(e=>
       `<div class="e ${e.type}"><span class="t">${e.wall}</span> ${e.message}</div>`).join(""); }catch(e){}
 }
 
 // ---------------- loops ----------------
-async function pollState(){ try{ S=await (await fetch("/api/state")).json(); }catch(e){} telem(); }
+async function pollState(){
+  try{ S=await (await fetch(API+"/api/state")).json(); setConn(true); }
+  catch(e){ setConn(false); }
+  telem();
+}
+// connection banner — only affects a page that has a #conn element / .offline CSS
+// (the remote console). The local same-origin page has neither, so this is a no-op.
+function setConn(ok){
+  document.body.classList.toggle("offline", !ok);
+  const el = document.getElementById("conn");
+  if(el){ el.textContent = ok ? "● connected" : "● OFFLINE — start the robot: ros2 launch quadruped_bringup system.launch.py";
+          el.className = "conn " + (ok ? "on" : "off"); }
+}
 setInterval(pollState, 1000/CFG.gui.state_rate_hz);
 setInterval(()=>{ pollLidar(); }, 120);
 setInterval(()=>{ pollMap(); }, 250);
