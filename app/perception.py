@@ -32,6 +32,12 @@ class Perception:
         self._last_annotated = None
         self._out_lock = threading.Lock()
         self._snap_i = 0
+        # ArUco detection is ~2.5 ms/frame and was the sim's biggest per-tick cost.
+        # Markers are static, so detect at ~5 Hz and re-use the last result for the
+        # overlay every frame — nearly doubles the sim's real-time factor.
+        self._detect_every = int(CFG.get("camera", {}).get("aruco_detect_every", 4))
+        self._pi = 0
+        self._last_det = (None, None)       # cached (corners, ids)
 
         self._want_record = False
         self._writer = None
@@ -39,8 +45,15 @@ class Perception:
 
     # ---- runs in the sim thread ----
     def process(self, frame, si):
-        gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-        corners, ids, _ = self._detector.detectMarkers(gray)
+        # throttle the expensive detectMarkers; re-use the last detection on
+        # skipped frames so the green box + IDs still overlay every frame.
+        self._pi += 1
+        if self._pi % self._detect_every == 0:          # throttle purely by frame count
+            gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+            corners, ids, _ = self._detector.detectMarkers(gray)
+            self._last_det = (corners, ids)
+        else:
+            corners, ids = self._last_det
         found, centres = [], {}
         if ids is not None:
             for c, i in zip(corners, ids.ravel()):

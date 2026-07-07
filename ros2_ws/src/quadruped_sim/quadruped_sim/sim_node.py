@@ -136,10 +136,10 @@ class SimNode(Node):
         self._pub_i = 0
         self.si.on_tick = self._sim_tick
         cbg = ReentrantCallbackGroup()
-        self.create_timer(1.0 / 25, self.tick_clock, callback_group=cbg)
-        self.create_timer(1.0 / 30, self.tick_fast, callback_group=cbg)   # odom/tf/imu/joints
+        self.create_timer(1.0 / 20, self.tick_clock, callback_group=cbg)
+        self.create_timer(1.0 / 20, self.tick_fast, callback_group=cbg)   # odom/tf/imu/joints
         self.create_timer(1.0 / 12, self.tick_scan, callback_group=cbg)
-        self.create_timer(1.0 / 10, self.tick_state, callback_group=cbg)
+        self.create_timer(1.0 / 8, self.tick_state, callback_group=cbg)
         self.create_timer(1.0 / 3, self.tick_slow, callback_group=cbg)
         self._last_cmd_t = 0.0                    # /cmd_vel staleness -> stand
         self.create_timer(0.1, self.tick_cmd_watchdog, callback_group=cbg)

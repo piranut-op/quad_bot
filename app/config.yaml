@@ -34,13 +34,14 @@ controller:
   pose_rp_range_deg: 12.0         # slider clamp for roll/pitch pose offset (deg)
 
 camera:
-  width: 640
-  height: 480
+  width: 512
+  height: 384
   fps: 20                         # onboard camera stream rate (>=10 required)
   fwd_offset: 1.0                 # look-at point this far ahead of body (m)
   elevation_deg: -8.0             # downward tilt of onboard view
   distance: 0.35                  # camera standoff behind head (m)
-  overview_fps: 12                # 3rd-person world overview stream rate
+  overview_fps: 6
+  aruco_detect_every: 4        # run ArUco detection every Nth frame (~5 Hz); markers are static                # 3rd-person world overview stream rate
 
 lidar:
   n_beams: 72                     # planar rays over 360 deg (5 deg resolution)
