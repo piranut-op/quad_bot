@@ -11,6 +11,8 @@ import sys
 import json
 import math
 import time
+import glob
+import subprocess
 import threading
 
 ROOT = os.environ.get("QUADBOT_ROOT", "/home/piranut/quad_bot")
@@ -54,6 +56,11 @@ class GuiBridge(Node):
         self.speed = 0.7
         self.careful = False
         self.teleop_cmd = [0.0, 0.0, 0.0]     # m/s, refreshed by the repeat timer
+        # mapping/navigation mode (set at launch); maps live in <root>/maps
+        self.launch_mode = os.environ.get("QUADBOT_MODE", "mapping")
+        self.loaded_map = os.environ.get("QUADBOT_MAP", "") or None
+        self.MAPS = os.path.join(ROOT, "maps")
+        os.makedirs(self.MAPS, exist_ok=True)
 
         # subs
         self.create_subscription(String, "/robot_state", self._on_state, REL)
@@ -196,20 +203,72 @@ class GuiBridge(Node):
         s = dict(self.state)
         s.update(self.mstatus)
         s["gait"] = self.gait
+        s["launch_mode"] = self.launch_mode
+        s["loaded_map"] = self.loaded_map
         return s
+
+    # ---- map manager ----
+    def list_maps(self):
+        return sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(self.MAPS, "*.yaml")))
+
+    def _log(self, typ, msg):
+        ev = {"wall": time.strftime("%H:%M:%S"), "t": round(self.state.get("t", 0), 2),
+              "type": typ, "message": msg, "x": 0, "y": 0}
+        self.events.append(ev)
+        try:
+            with open(os.path.join(ROOT, "reports", "events.csv"), "a") as f:
+                f.write(f'{ev["wall"]},{ev["t"]},{typ},{msg},0,0\n')
+        except Exception:
+            pass
+
+    def save_map(self, name):
+        name = "".join(c for c in str(name) if c.isalnum() or c in "-_") or "map"
+        path = os.path.join(self.MAPS, name)
+        try:
+            subprocess.run(["ros2", "run", "nav2_map_server", "map_saver_cli", "-f", path,
+                            "--ros-args", "-p", "save_map_timeout:=8.0",
+                            "-p", "map_subscribe_transient_local:=true"],
+                           capture_output=True, text=True, timeout=25)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        ok = os.path.exists(path + ".yaml")
+        self._log("map", f"map saved: {name}" if ok else f"map save FAILED: {name}")
+        return {"ok": ok, "name": name, "maps": self.list_maps()}
+
+    def delete_map(self, name):
+        name = os.path.basename(str(name))
+        for ext in (".yaml", ".pgm", ".png"):
+            p = os.path.join(self.MAPS, name + ext)
+            if os.path.exists(p):
+                os.remove(p)
+        self._log("map", f"map deleted: {name}")
+        return {"ok": True, "maps": self.list_maps()}
+
+    def load_map(self, name):
+        try:
+            from nav2_msgs.srv import LoadMap
+        except Exception:
+            return {"ok": False, "error": "nav2_msgs unavailable"}
+        cli = self.create_client(LoadMap, "/map_server/load_map")
+        if not cli.wait_for_service(timeout_sec=2.0):
+            return {"ok": False, "error": "map_server not running (navigation mode only)"}
+        req = LoadMap.Request(); req.map_url = os.path.join(self.MAPS, os.path.basename(str(name)) + ".yaml")
+        f = cli.call_async(req); t0 = time.time()
+        while not f.done() and time.time() - t0 < 4:
+            time.sleep(0.02)
+        self.loaded_map = name
+        self._log("map", f"map loaded: {name}")
+        return {"ok": f.done()}
 
     def lidar_points(self):
         if self.scan is None: return {"points": [], "range_max": CFG["lidar"]["range_max"]}
         msg = self.scan
-        yaw = math.radians(self.state.get("yaw", 0.0))
-        cy, sy = math.cos(-yaw), math.sin(-yaw)
         pts = []
         rmax = msg.range_max
         for i, r in enumerate(msg.ranges):
             if 0 < r < rmax - 1e-3:
-                a = msg.angle_min + i * msg.angle_increment      # world angle
-                dx, dy = r * math.cos(a), r * math.sin(a)
-                pts.append([cy * dx - sy * dy, sy * dx + cy * dy])   # -> body frame
+                a = msg.angle_min + i * msg.angle_increment      # BODY angle (0 = forward)
+                pts.append([r * math.cos(a), r * math.sin(a)])   # already body frame
         return {"points": pts, "range_max": rmax, "min_range": min(msg.ranges) if msg.ranges else rmax}
 
 
@@ -287,6 +346,23 @@ def create_app(bridge):
     @app.route("/reports/<path:fn>")
     def serve_report(fn):
         return send_from_directory(os.path.join(ROOT, "reports"), fn)
+
+    # ---- map manager ----
+    @app.route("/api/maps")
+    def maps():
+        return jsonify(maps=bridge.list_maps(), mode=bridge.launch_mode, loaded=bridge.loaded_map)
+
+    @app.route("/api/map_save", methods=["POST"])
+    def map_save():
+        return jsonify(bridge.save_map((request.get_json(force=True, silent=True) or {}).get("name", "map")))
+
+    @app.route("/api/map_delete", methods=["POST"])
+    def map_delete():
+        return jsonify(bridge.delete_map((request.get_json(force=True, silent=True) or {}).get("name", "")))
+
+    @app.route("/api/map_load", methods=["POST"])
+    def map_load():
+        return jsonify(bridge.load_map((request.get_json(force=True, silent=True) or {}).get("name", "")))
 
     return app
 

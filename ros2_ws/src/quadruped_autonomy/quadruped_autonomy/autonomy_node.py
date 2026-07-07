@@ -77,7 +77,9 @@ class AutonomyNode(Node):
         self.bridge.mission = self.mission
 
         # published outputs
-        self.pub_map = self.create_publisher(OccupancyGrid, "/map", LATCHED)
+        # /map is owned by slam_toolbox (mapping) / map_server (navigation); the
+        # autonomy's own occupancy grid (RViz debug) goes on a separate topic.
+        self.pub_map = self.create_publisher(OccupancyGrid, "/autonomy_grid", LATCHED)
         self.pub_path = self.create_publisher(Path, "/path", REL)
         self.pub_amap = self.create_publisher(String, "/autonomy_map", REL)   # GUI (web_state JSON)
         self.pub_status = self.create_publisher(String, "/mission_status", REL)
@@ -155,7 +157,9 @@ class AutonomyNode(Node):
 
     def on_scan(self, msg):
         n = len(msg.ranges)
-        angles = msg.angle_min + np.arange(n) * msg.angle_increment
+        # /scan is body-frame (lidar_link rotates with base); add the robot heading
+        # to recover WORLD angles so the reused Mapper still builds a world map.
+        angles = msg.angle_min + np.arange(n) * msg.angle_increment + self.bridge.yaw
         ranges = np.array(msg.ranges, float)
         self.bridge.set_scan(angles, ranges)
         # feed the reused Mapper (world-referenced scan: origin at robot xy)

@@ -214,11 +214,7 @@ class SimNode(Node):
         tfm.header.stamp = stamp; tfm.header.frame_id = "odom"; tfm.child_frame_id = "base_link"
         tfm.transform.translation.x, tfm.transform.translation.y, tfm.transform.translation.z = float(p[0]), float(p[1]), float(p[2])
         tfm.transform.rotation = od.pose.pose.orientation
-        tl = TransformStamped()          # world-aligned scanner frame (scan is world-referenced)
-        tl.header.stamp = stamp; tl.header.frame_id = "odom"; tl.child_frame_id = "lidar_link"
-        tl.transform.translation.x = float(p[0]); tl.transform.translation.y = float(p[1])
-        tl.transform.translation.z = float(self.si.cfg["lidar"]["height"]); tl.transform.rotation.w = 1.0
-        self.tf.sendTransform([tfm, tl])
+        self.tf.sendTransform([tfm])     # lidar_link is now a static base_link child
         imu = read_imu(self.si.m, self.si.d)
         im = Imu(); im.header.stamp = stamp; im.header.frame_id = "imu_link"
         im.orientation = od.pose.pose.orientation
@@ -245,12 +241,19 @@ class SimNode(Node):
         if scan is None:
             return
         n = len(scan["angles"])
+        # re-index the world-referenced ranges into the BODY frame so the scan
+        # rotates with the robot (slam_toolbox scan-matching needs this to estimate
+        # heading). lidar_link is a rigid base_link child; body angle 0 = forward.
+        _, _, yaw = base_pose(self.si.m, self.si.d)
+        inc = 2 * math.pi / n
+        shift = int(round(yaw / inc)) % n
+        ranges = np.roll(np.asarray(scan["ranges"], float), -shift)
         ls = LaserScan(); ls.header.stamp = self.now(); ls.header.frame_id = "lidar_link"
         ls.angle_min = 0.0
-        ls.angle_increment = float(2 * math.pi / n)
-        ls.angle_max = float(2 * math.pi - ls.angle_increment)
+        ls.angle_increment = float(inc)
+        ls.angle_max = float(2 * math.pi - inc)
         ls.range_min = 0.0; ls.range_max = float(self.si.lidar.range_max)
-        ls.ranges = [float(r) for r in scan["ranges"]]
+        ls.ranges = [float(r) for r in ranges]
         self.pub_scan.publish(ls)
 
     def tick_state(self):
@@ -284,7 +287,8 @@ class SimNode(Node):
     # ---------- latched one-shots ----------
     def publish_static_tf(self):
         stamp = self.now(); tfs = []
-        for child, xyz in (("camera_link", (0.3, 0.0, 0.05)), ("imu_link", (-0.02, 0.0, 0.04))):
+        for child, xyz in (("camera_link", (0.3, 0.0, 0.05)), ("imu_link", (-0.02, 0.0, 0.04)),
+                           ("lidar_link", (0.0, 0.0, 0.0))):
             t = TransformStamped()
             t.header.stamp = stamp; t.header.frame_id = "base_link"; t.child_frame_id = child
             t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = xyz
