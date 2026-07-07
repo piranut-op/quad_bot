@@ -8,6 +8,9 @@ sim:
   mujoco_gl: "egl"                # offscreen render backend (egl|glfw|osmesa)
   control_rate_hz: 200            # sim/control loop target (mj timestep is 0.002 -> ~500Hz max)
   realtime: true                  # pace the loop to wall-clock
+  odom_source: "noisy"     # ground_truth | noisy (noisy = truth + accumulated drift, for SLAM/AMCL demo)
+  odom_drift: 0.03                # noisy-odom drift growth per metre/radian of motion
+  localization_source: "amcl"     # navigation mode: amcl | ground_truth (fallback)
 
 controller:
   default_gait: "trot"            # walk|trot (others exist but fall - see README)

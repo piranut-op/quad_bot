@@ -25,10 +25,11 @@ from rclpy.qos import QoSProfile, QoSReliabilityPolicy, QoSDurabilityPolicy, QoS
 
 from sensor_msgs.msg import LaserScan, BatteryState
 from nav_msgs.msg import Odometry, OccupancyGrid, Path
-from geometry_msgs.msg import Twist, PoseArray, PoseStamped, Pose
-from std_msgs.msg import String, Int32MultiArray
+from geometry_msgs.msg import Twist, PoseArray, PoseStamped, Pose, PoseWithCovarianceStamped
+from std_msgs.msg import String, Int32MultiArray, Bool
 from std_srvs.srv import SetBool, Trigger
 from rosgraph_msgs.msg import Clock
+from tf2_ros import Buffer, TransformListener
 
 from quadruped_interfaces.srv import AddWaypoint, AddZone, Snapshot
 from quadruped_interfaces.action import RunMission
@@ -46,6 +47,62 @@ REL = QoSProfile(reliability=QoSReliabilityPolicy.RELIABLE, history=QoSHistoryPo
 
 def quat_yaw(q):
     return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+def _read_pgm(path):
+    """Minimal binary P5 PGM reader -> (HxW uint8, maxval)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    assert data[:2] == b"P5", "not a P5 pgm"
+    idx, toks = 2, []
+    while len(toks) < 3:
+        while idx < len(data) and data[idx:idx + 1].isspace():
+            idx += 1
+        if data[idx:idx + 1] == b"#":
+            while idx < len(data) and data[idx:idx + 1] != b"\n":
+                idx += 1
+            continue
+        s = idx
+        while idx < len(data) and not data[idx:idx + 1].isspace():
+            idx += 1
+        toks.append(int(data[s:idx]))
+    w, h, maxv = toks
+    idx += 1  # single whitespace after maxval
+    img = np.frombuffer(data[idx:idx + w * h], np.uint8).reshape(h, w)
+    return img, maxv
+
+
+def seed_static_map(mapper, yaml_path):
+    """Stamp a saved occupancy map into the reused Mapper's log-odds grid as the
+    STATIC layer, so the A* planner avoids map-known obstacles from the first plan.
+    Live scan (Mapper.update) keeps adding moving obstacles on top."""
+    import yaml
+    meta = yaml.safe_load(open(yaml_path))
+    d = os.path.dirname(yaml_path)
+    img, maxv = _read_pgm(os.path.join(d, meta["image"]))
+    H, W = img.shape
+    res = float(meta["resolution"]); ox, oy = float(meta["origin"][0]), float(meta["origin"][1])
+    occ_t = float(meta.get("occupied_thresh", 0.65)); free_t = float(meta.get("free_thresh", 0.25))
+    negate = int(meta.get("negate", 0))
+    prob = img.astype(np.float32) / maxv if negate else (maxv - img.astype(np.float32)) / maxv
+    ys, xs = np.mgrid[0:H, 0:W]
+    wx = ox + xs * res
+    wy = oy + (H - 1 - ys) * res                       # pgm row 0 = top = max world y
+    # stamp every occupied pixel into the native grid (robust to the 0.05->0.1 m
+    # resolution mismatch: a thin wall never falls between native cell centres).
+    occ = prob > occ_t
+    seeded = 0
+    for wxi, wyi in zip(wx[occ], wy[occ]):
+        ix, iy = mapper.w2c(float(wxi), float(wyi))
+        if mapper.in_bounds(ix, iy):
+            mapper.L[iy, ix] = 3.5; seeded += 1
+    # mark clearly-free pixels free (helps the planner in unseen-but-known areas)
+    free = prob < free_t
+    for wxi, wyi in zip(wx[free], wy[free]):
+        ix, iy = mapper.w2c(float(wxi), float(wyi))
+        if mapper.in_bounds(ix, iy):
+            mapper.L[iy, ix] = min(mapper.L[iy, ix], -0.5)
+    return seeded
 
 
 class AutonomyNode(Node):
@@ -116,11 +173,85 @@ class AutonomyNode(Node):
             cancel_callback=lambda c: CancelResponse.ACCEPT,
             callback_group=ReentrantCallbackGroup())
 
+        # ---- Mapping / Navigation mode ----
+        self.launch_mode = os.environ.get("QUADBOT_MODE", "mapping")
+        self.loc_source = CFG["sim"].get("localization_source", "amcl")
+        # In BOTH modes a corrected map->base_link exists (slam owns map->odom in
+        # mapping; AMCL in navigation), so the reused mapper/mission run on the
+        # corrected pose and raw (noisy) odom is ignored — this is the whole point
+        # of SLAM/AMCL. Only debug fallback (nav + ground_truth) uses raw odom.
+        self.use_map_pose = (self.launch_mode == "mapping") or \
+                            (self.launch_mode == "navigation" and self.loc_source == "amcl")
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.pub_initpose = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
+        self.gt_pose = None
+        self.create_subscription(PoseStamped, "/ground_truth_pose", self.on_gt, BEST)
+        self._amcl_seeded = False
+        # ---- Explore & Map (frontier exploration, reuses planner + mission) ----
+        self.exploring = False
+        self._explore_t0 = 0.0
+        self._goal_t = -1e9
+        self.EXPLORE_TLIMIT = 75.0      # s (sim time) -> return home (configurable)
+        self.EXPLORE_GOAL_T = 22.0      # s, re-pick a frontier if stuck on one
+        self.EXPLORE_COV = 0.95         # coverage fraction backstop (usually 'no frontiers' fires first)
+        # exploration ROI: keep the robot in the arena so frontiers get exhausted
+        # (bounded region -> termination) instead of chasing them into open space.
+        xs = self.mapper.xmin + (np.arange(self.mapper.nx) + 0.5) * self.mapper.res
+        ys = self.mapper.ymin + (np.arange(self.mapper.ny) + 0.5) * self.mapper.res
+        WX, WY = np.meshgrid(xs, ys)
+        self._roi = (WX >= -1.5) & (WX <= 10.0) & (WY >= -3.5) & (WY <= 4.5)
+        self.create_subscription(Bool, "/explore", self.on_explore, REL)
+        if self.launch_mode == "navigation":
+            mapname = os.environ.get("QUADBOT_MAP", "")
+            yml = os.path.join(ROOT, "maps", mapname + ".yaml")
+            if mapname and os.path.exists(yml):
+                try:
+                    n = seed_static_map(self.mapper, yml)
+                    self.get_logger().info(f"seeded static layer from map '{mapname}' ({n} cells)")
+                except Exception as e:
+                    self.get_logger().warn(f"static map seed failed: {e}")
+            self.create_timer(1.0, self._seed_amcl, callback_group=ReentrantCallbackGroup())
+        if self.use_map_pose:
+            # robot pose = corrected map->base_link (slam / AMCL), not raw odom
+            self.create_timer(1.0 / 20, self._amcl_pose_tick, callback_group=ReentrantCallbackGroup())
+
         # control + map timers
         self.create_timer(1.0 / 30, self.control_tick, callback_group=self.ctrl_grp)
         self.create_timer(1.0 / 4, self.map_tick, callback_group=ReentrantCallbackGroup())
         self._have_scan = False
-        self.get_logger().info("autonomy_node up: mapper + planner + mission (reused via SimBridge)")
+        self.get_logger().info(
+            f"autonomy_node up ({self.launch_mode} mode, loc={self.loc_source}): "
+            f"mapper + planner + mission (reused via SimBridge)")
+
+    def on_gt(self, msg):
+        self.gt_pose = (msg.pose.position.x, msg.pose.position.y, quat_yaw(msg.pose.orientation))
+
+    def _seed_amcl(self):
+        # publish the ground-truth pose to /initialpose a few times so AMCL converges
+        if self._amcl_seeded or self.gt_pose is None:
+            return
+        x, y, yaw = self.gt_pose
+        m = PoseWithCovarianceStamped()
+        m.header.frame_id = "map"; m.header.stamp = self.get_clock().now().to_msg()
+        m.pose.pose.position.x = x; m.pose.pose.position.y = y
+        m.pose.pose.orientation.w = math.cos(yaw / 2.0); m.pose.pose.orientation.z = math.sin(yaw / 2.0)
+        cov = [0.0] * 36; cov[0] = 0.25; cov[7] = 0.25; cov[35] = 0.068
+        m.pose.covariance = cov
+        self.pub_initpose.publish(m)
+        self._seed_count = getattr(self, "_seed_count", 0) + 1
+        if self._seed_count >= 3:
+            self._amcl_seeded = True
+            self.bridge.events.log("map", "AMCL initial pose seeded from ground truth", self.bridge.d.time)
+
+    def _amcl_pose_tick(self):
+        # robot pose = AMCL estimate (map->base_link); fall back to whatever odom set
+        try:
+            t = self.tf_buffer.lookup_transform("map", "base_link", rclpy.time.Time())
+        except Exception:
+            return
+        self.bridge.set_pose_from_odom(t.transform.translation.x, t.transform.translation.y,
+                                       quat_yaw(t.transform.rotation))
 
     # ---------- act helpers ----------
     def _publish_event(self, ev):
@@ -152,6 +283,10 @@ class AutonomyNode(Node):
         self.bridge.d.time = msg.clock.sec + msg.clock.nanosec * 1e-9
 
     def on_odom(self, msg):
+        # when a corrected pose is available (slam/AMCL) the pose comes from
+        # map->base_link (_amcl_pose_tick); ignore raw (noisy) odom here.
+        if self.use_map_pose:
+            return
         p = msg.pose.pose
         self.bridge.set_pose_from_odom(p.position.x, p.position.y, quat_yaw(p.orientation))
 
@@ -194,8 +329,81 @@ class AutonomyNode(Node):
         self.bridge.perception.last_ids = list(msg.data)
 
     # ---------- control loop (30 Hz) ----------
+    # ---------- Explore & Map ----------
+    def on_explore(self, msg):
+        if msg.data and not self.exploring:
+            self.exploring = True
+            self._explore_t0 = self.bridge.d.time
+            self._goal_t = -1e9
+            self.bridge.events.log("mission", "Explore & Map started", self.bridge.d.time)
+        elif not msg.data and self.exploring:
+            self._stop_explore("operator stop")
+
+    def _coverage(self):
+        known = (np.abs(self.mapper.L) > 0.3) & self._roi
+        return float(known.sum()) / float(self._roi.sum())
+
+    def _pick_frontier(self):
+        # cluster frontier cells and drive to the CENTROID of the largest reachable
+        # cluster (biggest unexplored opening) — far more reliable than greedy-nearest,
+        # which dithers among tiny nearby frontiers.
+        from scipy import ndimage
+        m = self.mapper; L = m.L
+        known_free = L < -0.3
+        unknown_roi = (np.abs(L) < 0.08) & self._roi     # only unknown INSIDE the arena counts
+        neigh = (np.roll(unknown_roi, 1, 0) | np.roll(unknown_roi, -1, 0) |
+                 np.roll(unknown_roi, 1, 1) | np.roll(unknown_roi, -1, 1))
+        frontier = known_free & self._roi & neigh
+        labeled, ncl = ndimage.label(frontier)
+        if ncl == 0:
+            return None
+        rx, ry, _ = self.bridge.robot_xyyaw()
+        clusters = []
+        for i in range(1, ncl + 1):
+            ys, xs = np.where(labeled == i)
+            if len(xs) < 3:
+                continue
+            wx, wy = m.c2w(int(round(xs.mean())), int(round(ys.mean())))
+            clusters.append((len(xs), wx, wy))
+        clusters.sort(reverse=True)                       # largest opening first
+        for _sz, wx, wy in clusters:
+            if (wx - rx) ** 2 + (wy - ry) ** 2 < 0.6 ** 2:
+                continue
+            if m.is_blocked(wx, wy):
+                continue
+            if self.mission.planner.plan((rx, ry), (wx, wy)) is not None:
+                return (wx, wy)
+        return None
+
+    def _stop_explore(self, reason):
+        self.exploring = False
+        self.bridge.events.log("mission", f"Explore & Map done ({reason}) -> return home", self.bridge.d.time)
+        self.mission.command("return_home", {})
+        self.bridge.set_mode("auto")
+
+    def _explore_step(self):
+        b = self.bridge; t = b.d.time
+        if (t - self._explore_t0 > self.EXPLORE_TLIMIT) or (self._coverage() > self.EXPLORE_COV):
+            self._stop_explore("coverage/time limit"); return
+        st = self.mission.state
+        driving = st in ("STANDUP", "NAVIGATE", "INSPECT", "SELF_RIGHT")
+        if driving and (t - self._goal_t) < self.EXPLORE_GOAL_T:
+            return
+        goal = self._pick_frontier()
+        if goal is None:
+            self._stop_explore("fully explored"); return
+        self.mission.waypoints = [dict(x=float(goal[0]), y=float(goal[1]), inspect=False)]
+        self.mission.command("execute", dict(patrol=False))
+        b.set_mode("auto"); self._goal_t = t
+        b.events.log("waypoint", f"explore -> frontier ({goal[0]:.1f},{goal[1]:.1f})", t)
+
     def control_tick(self):
         b = self.bridge
+        if self.exploring:
+            try:
+                self._explore_step()
+            except Exception as e:
+                b.auto_status = f"explore error: {e}"
         if b.mode in ("auto", "follow"):
             try:
                 self.mission.autopilot(b)
@@ -205,7 +413,9 @@ class AutonomyNode(Node):
             t.linear.x, t.linear.y, t.angular.z = float(b.auto_cmd[0]), float(b.auto_cmd[1]), float(b.auto_cmd[2])
             self.pub_cmd.publish(t)
         st = self.mission.status()
-        self.pub_status.publish(String(data=json.dumps(dict(auto_status=b.auto_status, **st))))
+        extra = dict(exploring=self.exploring, coverage=round(self._coverage(), 3),
+                     launch_mode=self.launch_mode)
+        self.pub_status.publish(String(data=json.dumps(dict(auto_status=b.auto_status, **st, **extra))))
 
     # ---------- map/path publishing (4 Hz) ----------
     def map_tick(self):

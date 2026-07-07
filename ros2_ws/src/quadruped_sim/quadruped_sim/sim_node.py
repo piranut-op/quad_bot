@@ -95,6 +95,15 @@ class SimNode(Node):
         self.pub_state = self.create_publisher(String, "/robot_state", STATE_QOS)
         self.pub_movers = self.create_publisher(PoseArray, "/movers", SENSOR_QOS)
         self.pub_leader = self.create_publisher(PoseStamped, "/leader", SENSOR_QOS)
+        self.pub_gt = self.create_publisher(PoseStamped, "/ground_truth_pose", SENSOR_QOS)
+        # noisy odom is the navigation/AMCL demonstration; mapping always uses
+        # ground truth so SLAM builds a clean map and exploration pose is exact.
+        self.odom_source = self.si.cfg["sim"].get("odom_source", "ground_truth")
+        if os.environ.get("QUADBOT_MODE", "mapping") != "navigation":
+            self.odom_source = "ground_truth"
+        self.odom_drift = float(self.si.cfg["sim"].get("odom_drift", 0.03))
+        self._drift = np.zeros(3)      # accumulated odom drift [x, y, yaw] (noisy mode)
+        self._prev_true = None
         self.pub_markers = self.create_publisher(PoseArray, "/markers", LATCHED)
         self.pub_detected = self.create_publisher(Int32MultiArray, "/detected_markers", STATE_QOS)
         self.pub_events = self.create_publisher(String, "/events", STATE_QOS)
@@ -201,20 +210,39 @@ class SimNode(Node):
         stamp = self.now()
         p, R, yaw = base_pose(self.si.m, self.si.d)
         vel = self.si.d.qvel
-        q = self.si.d.qpos[3:7]                     # (w,x,y,z)
+        # ground-truth pose (world == map frame) for AMCL seeding + telemetry
+        gt = PoseStamped(); gt.header.stamp = stamp; gt.header.frame_id = "map"
+        gt.pose.position.x, gt.pose.position.y = float(p[0]), float(p[1])
+        gt.pose.orientation.w = math.cos(yaw / 2.0); gt.pose.orientation.z = math.sin(yaw / 2.0)
+        self.pub_gt.publish(gt)
+        # odom pose: ground truth, or (noisy) truth + accumulated drift so SLAM/AMCL
+        # correction is demonstrable. Drift is a random walk scaled by motion.
+        ox, oy, oyaw = float(p[0]), float(p[1]), float(yaw)
+        if self.odom_source == "noisy":
+            if self._prev_true is not None:
+                dm = math.hypot(ox - self._prev_true[0], oy - self._prev_true[1])
+                # systematic yaw bias (odom frame slowly rotates) + small random walk;
+                # grows with distance travelled so AMCL's correction is visible.
+                self._drift[2] += self.odom_drift * dm
+                self._drift[0] += np.random.normal(0.0, 0.5 * self.odom_drift * dm)
+                self._drift[1] += np.random.normal(0.0, 0.5 * self.odom_drift * dm)
+            self._prev_true = (ox, oy, oyaw)
+            c, s = math.cos(self._drift[2]), math.sin(self._drift[2])
+            ox, oy, oyaw = (c * ox - s * oy + self._drift[0],
+                            s * ox + c * oy + self._drift[1], oyaw + self._drift[2])
+        oq_w, oq_z = math.cos(oyaw / 2.0), math.sin(oyaw / 2.0)
         od = Odometry()
         od.header.stamp = stamp; od.header.frame_id = "odom"; od.child_frame_id = "base_link"
-        od.pose.pose.position.x, od.pose.pose.position.y, od.pose.pose.position.z = float(p[0]), float(p[1]), float(p[2])
-        od.pose.pose.orientation.w = float(q[0]); od.pose.pose.orientation.x = float(q[1])
-        od.pose.pose.orientation.y = float(q[2]); od.pose.pose.orientation.z = float(q[3])
+        od.pose.pose.position.x, od.pose.pose.position.y, od.pose.pose.position.z = ox, oy, float(p[2])
+        od.pose.pose.orientation.w = oq_w; od.pose.pose.orientation.z = oq_z
         od.twist.twist.linear.x = float(vel[0]); od.twist.twist.linear.y = float(vel[1]); od.twist.twist.linear.z = float(vel[2])
         od.twist.twist.angular.x = float(vel[3]); od.twist.twist.angular.y = float(vel[4]); od.twist.twist.angular.z = float(vel[5])
         self.pub_odom.publish(od)
         tfm = TransformStamped()
         tfm.header.stamp = stamp; tfm.header.frame_id = "odom"; tfm.child_frame_id = "base_link"
-        tfm.transform.translation.x, tfm.transform.translation.y, tfm.transform.translation.z = float(p[0]), float(p[1]), float(p[2])
+        tfm.transform.translation.x, tfm.transform.translation.y, tfm.transform.translation.z = ox, oy, float(p[2])
         tfm.transform.rotation = od.pose.pose.orientation
-        self.tf.sendTransform([tfm])     # lidar_link is now a static base_link child
+        self.tf.sendTransform([tfm])     # lidar_link is a static base_link child
         imu = read_imu(self.si.m, self.si.d)
         im = Imu(); im.header.stamp = stamp; im.header.frame_id = "imu_link"
         im.orientation = od.pose.pose.orientation
