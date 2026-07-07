@@ -8,8 +8,9 @@ rl_logs/
 *.zip
 *.pkl
 rl_train.log
-# menagerie is a separate sparse checkout with its own .git (big binaries)
-mujoco_menagerie/
+# the Go2 model (mujoco_menagerie/unitree_go2, ~30 MB) IS vendored into the repo
+# so a fresh clone runs out of the box. Its upstream .git was moved aside to:
+.vendor_backup/
 # colcon build artifacts
 ros2_ws/build/
 ros2_ws/install/

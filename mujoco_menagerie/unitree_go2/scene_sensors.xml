@@ -1,0 +1,11 @@
+<mujoco model="go2 scene + imu sensors">
+  <!-- Go2 scene with an IMU (accelerometer + gyro) on the existing base `imu`
+       site. These are the realistic hardware signals the M4 estimator consumes;
+       everything else (body pose, velocity) it must reconstruct. -->
+  <include file="scene.xml"/>
+
+  <sensor>
+    <accelerometer name="acc"  site="imu"/>
+    <gyro          name="gyro" site="imu"/>
+  </sensor>
+</mujoco>

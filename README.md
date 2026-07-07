@@ -16,6 +16,52 @@ and by driving the controller through its `cmd = [vx, vy, yaw_rate]` interface.
 
 ---
 
+## Quickstart — from a fresh clone to driving
+
+Everything needed to run (**including the Go2 robot model**, ~30 MB, vendored in
+`mujoco_menagerie/unitree_go2/`) is in the repo — no extra checkout. Each person
+runs their own local copy: the GUI drives *their* sim on *their* `localhost`, so
+there is nothing to host and no networking to set up.
+
+**1. System prerequisites** (once): Ubuntu 22.04 + **ROS 2 Humble**
+([install guide](https://docs.ros.org/en/humble/Installation.html)), then the
+extra ROS packages this project uses + colcon:
+```bash
+sudo apt install python3-colcon-common-extensions \
+  ros-humble-slam-toolbox ros-humble-nav2-map-server ros-humble-nav2-amcl \
+  ros-humble-nav2-costmap-2d ros-humble-nav2-lifecycle-manager
+```
+(RViz2 + tf2 come with a `ros-humble-desktop` install.)
+
+**2. Clone + Python deps**
+```bash
+git clone <your-repo-url> quad_bot && cd quad_bot
+pip install -r requirements.txt          # mujoco, flask, opencv, scipy, osqp, PyYAML
+```
+
+**3. Build the ROS 2 workspace**
+```bash
+cd ros2_ws
+colcon build --merge-install             # --merge-install is required (see ARCHITECTURE.md)
+cd ..
+```
+
+**4. Run — one command**
+```bash
+source /opt/ros/humble/setup.bash
+source ros2_ws/install/setup.bash
+export QUADBOT_ROOT=$(pwd)                # the dir holding app/ and ros2_ws/
+ros2 launch quadruped_bringup system.launch.py
+```
+The MuJoCo window opens **and** the operator console **auto-opens in your browser**
+at `http://127.0.0.1:8080`. **Ctrl+C** stops everything.
+
+> No GPU required — offscreen rendering uses EGL and runs on CPU. For a headless
+> box add `viewer:=false browser:=false`. Full options + the mapping/navigation
+> modes are in the sections below.
+
+---
+
 ## Run — hybrid ROS 2 architecture (primary)
 
 The system now runs as a **hybrid ROS 2 (Humble) architecture**: the MuJoCo
@@ -44,14 +90,22 @@ export QUADBOT_ROOT=$(pwd)             # project root (the dir holding app/ and 
 ros2 launch quadruped_bringup system.launch.py
 ```
 
-This opens the **MuJoCo viewer window** with the quadruped **and** serves the
-operator GUI — the launch prints:
+This opens the **MuJoCo viewer window** with the quadruped, serves the operator
+GUI, and **auto-opens the GUI in your default browser** once the server is ready
+(so you never have to fish the URL out of the scrolling launch log). The launch
+also prints it:
 
 ```
    >>> Operator GUI:  http://127.0.0.1:8080  <<<
 ```
 
-Open that URL. **Ctrl+C** stops every node cleanly.
+The URL is always `http://127.0.0.1:8080` — bookmark it once. **Ctrl+C** stops
+every node cleanly. Pass `browser:=false` to skip the auto-open (e.g. headless).
+
+> **Why not a github.io link?** The console is a live Flask + ROS 2 backend
+> (camera, telemetry, commands) running on *your* machine. GitHub Pages only
+> serves static files and can't reach your local ROS system, so it can't host a
+> working console — the local `http://127.0.0.1:8080` (auto-opened) is the link.
 
 Options / modes:
 - **`mode:=drive`** (default) — core system, current behavior, full speed. All
@@ -63,6 +117,7 @@ Options / modes:
   avoiding map-known static obstacles from the first plan + live moving obstacles.
 - `rviz:=true` — also open RViz2 (map, scan, path, TF, camera).
 - `viewer:=false` — headless (no MuJoCo window).
+- `browser:=false` — don't auto-open the GUI in a browser.
 
 ### Virtual joysticks (web GUI)
 Two on-screen sticks in the DRIVE panel feed the **same** teleop channel as the

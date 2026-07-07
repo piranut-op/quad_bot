@@ -1,0 +1,109 @@
+<mujoco model="go2 inspection world">
+  <!-- Operator-GUI inspection world. Wraps the stock Go2 scene (robot + floor +
+       lights) and ADDS everything the autonomy features need to be demonstrable.
+       New file only - scene.xml / go2.xml are untouched.
+
+       Frame: x forward, y left, z up. Robot spawns at the origin (HOME dock).
+       Obstacle collision geoms use group="4" so the ray-cast LiDAR can mask to
+       obstacles only (the robot itself is group 2/3). Movers + leader are mocap
+       bodies driven from Python (scripted paths / operator control). -->
+  <include file="scene.xml"/>
+
+  <visual>
+    <global offwidth="1280" offheight="960"/>
+  </visual>
+
+  <asset>
+    <material name="m_box"    rgba="0.55 0.35 0.20 1"/>
+    <material name="m_wall"   rgba="0.60 0.60 0.65 1"/>
+    <material name="m_pillar" rgba="0.45 0.45 0.50 1"/>
+    <material name="m_mover"  rgba="0.90 0.45 0.10 1"/>
+    <material name="m_leader" rgba="0.15 0.45 0.90 1"/>
+    <material name="m_home"   rgba="0.15 0.75 0.30 1"/>
+    <material name="m_ramp"   rgba="0.40 0.55 0.70 1"/>
+    <material name="m_stair"  rgba="0.70 0.60 0.45 1"/>
+    <material name="m_rough"  rgba="0.50 0.45 0.35 1"/>
+
+    <texture type="cube" name="t_aruco0" file="assets/aruco_0.png"/>
+    <texture type="cube" name="t_aruco1" file="assets/aruco_1.png"/>
+    <texture type="cube" name="t_aruco2" file="assets/aruco_2.png"/>
+    <texture type="cube" name="t_aruco3" file="assets/aruco_3.png"/>
+    <material name="m_aruco0" texture="t_aruco0"/>
+    <material name="m_aruco1" texture="t_aruco1"/>
+    <material name="m_aruco2" texture="t_aruco2"/>
+    <material name="m_aruco3" texture="t_aruco3"/>
+  </asset>
+
+  <worldbody>
+    <!-- ===================== HOME / dock pad (marked, no collision) ========= -->
+    <geom name="home_pad" type="box" pos="0 0 0.005" size="0.35 0.35 0.005"
+          material="m_home" contype="0" conaffinity="0" group="2"/>
+
+    <!-- ===================== STATIC OBSTACLES (7), group 4 ================== -->
+    <!-- box A -->
+    <geom name="obs_boxA" type="box" pos="2.5 0.8 0.25" size="0.25 0.25 0.25"
+          material="m_box" group="4"/>
+    <!-- box B -->
+    <geom name="obs_boxB" type="box" pos="3.6 -1.2 0.20" size="0.30 0.30 0.20"
+          material="m_box" group="4"/>
+    <!-- pillar -->
+    <geom name="obs_pillar" type="cylinder" pos="4.0 -2.2 0.40" size="0.18 0.40"
+          material="m_pillar" group="4"/>
+    <!-- long wall -->
+    <geom name="obs_wall1" type="box" pos="5.2 1.6 0.30" size="1.10 0.10 0.30"
+          material="m_wall" group="4"/>
+    <!-- narrow corridor: two walls with a ~0.9 m gap centred on y=0 at x~6.6 -->
+    <geom name="obs_corrL" type="box" pos="6.6 0.65 0.30" size="0.50 0.10 0.30"
+          material="m_wall" group="4"/>
+    <geom name="obs_corrR" type="box" pos="6.6 -0.65 0.30" size="0.50 0.10 0.30"
+          material="m_wall" group="4"/>
+    <!-- box C (far side, behind corridor) -->
+    <geom name="obs_boxC" type="box" pos="8.8 1.0 0.25" size="0.25 0.25 0.25"
+          material="m_box" group="4"/>
+
+    <!-- ===================== ArUco INSPECTION MARKERS (4) ================== -->
+    <!-- thin plates; textured +-x faces point back toward the patrol approach.
+         mounted at ~camera height (0.30 m). group 2 = visual only. -->
+    <geom name="mk0" type="box" pos="2.22 0.8 0.30" size="0.008 0.15 0.15"
+          material="m_aruco0" contype="0" conaffinity="0" group="2"/>
+    <geom name="mk1" type="box" pos="5.2 1.48 0.35" size="0.15 0.008 0.15"
+          material="m_aruco1" contype="0" conaffinity="0" group="2"/>
+    <geom name="mk2" type="box" pos="8.52 1.0 0.30" size="0.008 0.15 0.15"
+          material="m_aruco2" contype="0" conaffinity="0" group="2"/>
+    <geom name="mk3" type="box" pos="3.82 -2.2 0.30" size="0.008 0.15 0.15"
+          material="m_aruco3" contype="0" conaffinity="0" group="2"/>
+
+    <!-- ===================== TERRAIN DEMO ZONE (off to +y) ================= -->
+    <!-- ramp ~15 deg (0.262 rad tilt about y) -->
+    <geom name="ramp" type="box" pos="2.0 3.3 0.18" euler="0 -0.262 0"
+          size="0.75 0.60 0.02" material="m_ramp" group="4"/>
+    <!-- low 3-step staircase (rise 0.06 m each) -->
+    <geom name="stair1" type="box" pos="4.3 3.3 0.03" size="0.25 0.60 0.03" material="m_stair" group="4"/>
+    <geom name="stair2" type="box" pos="4.7 3.3 0.06" size="0.25 0.60 0.06" material="m_stair" group="4"/>
+    <geom name="stair3" type="box" pos="5.1 3.3 0.09" size="0.25 0.60 0.09" material="m_stair" group="4"/>
+    <!-- rough-terrain patch (scattered low bumps) -->
+    <geom name="rough1" type="box" pos="6.6 3.0 0.02" size="0.12 0.12 0.02" material="m_rough" group="4"/>
+    <geom name="rough2" type="box" pos="6.9 3.3 0.03" size="0.10 0.14 0.03" material="m_rough" group="4"/>
+    <geom name="rough3" type="box" pos="7.2 2.9 0.025" size="0.13 0.11 0.025" material="m_rough" group="4"/>
+    <geom name="rough4" type="box" pos="6.7 3.5 0.035" size="0.11 0.12 0.035" material="m_rough" group="4"/>
+    <geom name="rough5" type="box" pos="7.4 3.4 0.02" size="0.12 0.13 0.02" material="m_rough" group="4"/>
+
+    <!-- ===================== MOVING OBSTACLES (2, mocap) =================== -->
+    <body name="mover1" mocap="true" pos="4.5 -0.5 0.30">
+      <geom name="mv1" type="cylinder" size="0.18 0.30" material="m_mover" group="4"/>
+    </body>
+    <body name="mover2" mocap="true" pos="8.0 -0.2 0.25">
+      <geom name="mv2" type="box" size="0.22 0.22 0.25" material="m_mover" group="4"/>
+    </body>
+
+    <!-- ===================== LEADER (follow-mode target, mocap) ============ -->
+    <body name="leader" mocap="true" pos="1.5 -0.8 0.20">
+      <geom name="ldr" type="box" size="0.14 0.14 0.20" material="m_leader" group="4"/>
+    </body>
+  </worldbody>
+
+  <sensor>
+    <accelerometer name="acc"  site="imu"/>
+    <gyro          name="gyro" site="imu"/>
+  </sensor>
+</mujoco>

@@ -14,7 +14,8 @@ Ctrl+C stops everything.
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, LogInfo, SetEnvironmentVariable, TimerAction
+from launch.actions import (DeclareLaunchArgument, LogInfo, SetEnvironmentVariable,
+                            TimerAction, ExecuteProcess)
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -67,6 +68,29 @@ def generate_launch_description():
                 arguments=["-d", rviz_cfg], parameters=[{"use_sim_time": True}],
                 condition=IfCondition(use_rviz))
 
+    # Auto-open the operator GUI in the default browser once it is actually
+    # listening, so the URL never has to be found in the scrolling launch log.
+    # Polls the port (up to ~45 s) so it opens exactly when the server is ready.
+    open_gui_py = (
+        "import socket, time, webbrowser\n"
+        "url = 'http://127.0.0.1:8080'\n"
+        "deadline = time.time() + 45\n"
+        "while time.time() < deadline:\n"
+        "    try:\n"
+        "        socket.create_connection(('127.0.0.1', 8080), 1).close()\n"
+        "    except OSError:\n"
+        "        time.sleep(0.5); continue\n"
+        "    try:\n"
+        "        webbrowser.open(url)\n"
+        "        print('\\n  >>> opened the Operator GUI in your browser: ' + url + '\\n')\n"
+        "    except Exception as e:\n"
+        "        print('  (could not auto-open a browser: %s) -> open %s yourself' % (e, url))\n"
+        "    break\n"
+    )
+    open_browser = ExecuteProcess(
+        cmd=["python3", "-c", open_gui_py], output="screen",
+        condition=IfCondition(LaunchConfiguration("browser")))
+
     return LaunchDescription([
         DeclareLaunchArgument("viewer", default_value="true"),
         DeclareLaunchArgument("rviz", default_value="false"),
@@ -75,15 +99,18 @@ def generate_launch_description():
                                           "mapping (adds slam_toolbox) | navigation (adds amcl on a saved map)"),
         DeclareLaunchArgument("map", default_value="",
                               description="map name in maps/<name>.yaml for navigation mode"),
+        DeclareLaunchArgument("browser", default_value="true",
+                              description="auto-open the operator GUI in the default browser"),
         SetEnvironmentVariable("QUADBOT_ROOT", root),
         SetEnvironmentVariable("MUJOCO_GL", "egl"),
         SetEnvironmentVariable("QUADBOT_MODE", mode),
         SetEnvironmentVariable("QUADBOT_MAP", mapname),
-        sim, autonomy, gui, slam, map_server, amcl, lifecycle, rviz,
+        sim, autonomy, gui, slam, map_server, amcl, lifecycle, rviz, open_browser,
         TimerAction(period=8.0, actions=[LogInfo(msg=[
             "\n  ============================================================\n",
             "   Quad-Bot up in ", mode, " mode.\n",
             "   >>> Operator GUI:  http://127.0.0.1:8080  <<<\n",
+            "   (opening it in your browser automatically; browser:=false to skip)\n",
             "   MuJoCo viewer open.  Ctrl+C stops everything.\n",
             "  ============================================================\n"])]),
     ])
