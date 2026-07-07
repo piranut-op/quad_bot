@@ -172,6 +172,36 @@ $("#wp-clear").onclick=()=>jpost("/api/waypoints",{op:"clear"});
 $("#zone-clear").onclick=()=>jpost("/api/zones",{op:"clear"});
 $("#wp-patrol").onchange=e=>post({mission:"patrol", patrol:e.target.checked});
 
+// ---------------- map manager (save / load / delete / explore) ----------------
+const jget = (url)=> fetch(url).then(r=>r.json()).catch(()=>({}));
+let exploring = false;
+async function refreshMaps(){
+  const r = await jget("/api/maps");
+  const sel = $("#mm-list"), cur = sel.value;
+  sel.innerHTML = (r.maps||[]).map(m=>`<option ${m===r.loaded?"selected":""}>${m}</option>`).join("");
+  if(cur && (r.maps||[]).includes(cur)) sel.value = cur;
+  $("#mm-mode").textContent = (r.mode||"").toUpperCase();
+}
+$("#mm-save").onclick = async ()=>{
+  const name = ($("#mm-name").value.trim()) || "map";
+  const b = $("#mm-save"); b.disabled = true; b.textContent = "…saving";
+  const r = await jpost("/api/map_save", {name});
+  b.disabled = false; b.textContent = "💾 Save";
+  if(r.ok){ $("#mm-name").value = ""; refreshMaps(); } else alert("Map save failed");
+};
+$("#mm-load").onclick = async ()=>{
+  const name = $("#mm-list").value; if(!name) return;
+  const r = await jpost("/api/map_load", {name});
+  if(!r.ok) alert("Load: " + (r.error || "failed"));
+};
+$("#mm-del").onclick = async ()=>{
+  const name = $("#mm-list").value; if(!name) return;
+  if(!confirm("Delete map '" + name + "'?")) return;
+  await jpost("/api/map_delete", {name}); refreshMaps();
+};
+$("#mm-explore").onclick = ()=>{ exploring = !exploring; post({explore: exploring}); };
+refreshMaps();
+
 // map click / drag -> world coords
 const mapC=$("#map"), mx=mapC.getContext("2d");
 function toWorld(ev){ const r=mapC.getBoundingClientRect();
@@ -296,6 +326,16 @@ function telem(){
   const active = sticksActive();
   $("#joysticks").classList.toggle("disabled", !active);
   if(!active && (joy.L.held || joy.R.held)) releaseAll();
+  // map manager: mode, coverage, explore toggle, localization source
+  const nav = S.launch_mode === "navigation";
+  $("#mm-mode").textContent = (S.launch_mode||"").toUpperCase();
+  const em = $("#mm-explore"), ex = !!S.exploring;
+  em.classList.toggle("on", ex); em.textContent = ex ? "⏹ Stop Explore" : "🧭 Explore & Map";
+  exploring = ex;
+  em.style.display = nav ? "none" : "";
+  $("#mm-cover").style.display = nav ? "none" : "";
+  $("#mm-cover").textContent = "coverage " + Math.round((S.coverage||0)*100) + "%";
+  $("#mm-loc").textContent = nav ? ("loc: " + (S.loc_source||"ground_truth")) : "";
   // proximity indicator + camera badge
   $("#prox").classList.toggle("warn", !!S.proximity_warn);
   const badge=$("#cam-badge");

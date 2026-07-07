@@ -70,6 +70,25 @@
         <button class="btn sm" id="zone-clear">🗑 Clear zones</button>
       </div>
     </div>
+
+    <div class="panel">
+      <div class="panel-h">MAP MANAGER
+        <span class="spacer"></span><span class="muted" id="mm-mode">–</span></div>
+      <div class="mm-row" id="mm-maprow">
+        <button class="btn sm" id="mm-explore">🧭 Explore &amp; Map</button>
+        <span class="muted" id="mm-cover">coverage –</span>
+        <span class="spacer"></span>
+        <span class="muted" id="mm-loc"></span>
+      </div>
+      <div class="mm-row">
+        <input type="text" id="mm-name" placeholder="map name…" maxlength="24"/>
+        <button class="btn sm" id="mm-save">💾 Save</button>
+        <span class="spacer"></span>
+        <select id="mm-list" title="saved maps"></select>
+        <button class="btn sm" id="mm-load">📂 Load</button>
+        <button class="btn sm" id="mm-del">🗑</button>
+      </div>
+    </div>
   </section>
 
   <!-- ============ RIGHT: telemetry + controls + log ============ -->

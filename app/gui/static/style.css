@@ -93,3 +93,10 @@ button{font-family:inherit}
 /* inactive (not manual-driving / off / e-stopped): greyed + inert */
 .joysticks.disabled{opacity:.4;pointer-events:none;filter:grayscale(.7)}
 .joysticks.disabled .joy-read{color:var(--muted)}
+
+/* ---- map manager ---- */
+.mm-row{display:flex;align-items:center;gap:6px;margin:6px 0;flex-wrap:wrap}
+.mm-row input[type=text]{flex:1;min-width:90px;background:#0a0e14;border:1px solid var(--edge);color:var(--txt);border-radius:5px;padding:4px 7px;font-size:12px}
+.mm-row select{background:#0a0e14;border:1px solid var(--edge);color:var(--txt);border-radius:5px;padding:4px;font-size:11px;max-width:120px}
+#mm-explore.on{background:var(--ok);color:#04220f;border-color:var(--ok)}
+#mm-mode{font-weight:700;letter-spacing:.5px}

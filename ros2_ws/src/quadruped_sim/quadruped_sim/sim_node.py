@@ -96,11 +96,11 @@ class SimNode(Node):
         self.pub_movers = self.create_publisher(PoseArray, "/movers", SENSOR_QOS)
         self.pub_leader = self.create_publisher(PoseStamped, "/leader", SENSOR_QOS)
         self.pub_gt = self.create_publisher(PoseStamped, "/ground_truth_pose", SENSOR_QOS)
-        # noisy odom is the navigation/AMCL demonstration; mapping always uses
-        # ground truth so SLAM builds a clean map and exploration pose is exact.
-        self.odom_source = self.si.cfg["sim"].get("odom_source", "ground_truth")
-        if os.environ.get("QUADBOT_MODE", "mapping") != "navigation":
-            self.odom_source = "ground_truth"
+        # noisy odom is only meaningful for the navigation+AMCL demo; mapping (SLAM)
+        # and the ground_truth-localization fallback both use clean odom.
+        loc = self.si.cfg["sim"].get("localization_source", "amcl")
+        nav = os.environ.get("QUADBOT_MODE", "mapping") == "navigation"
+        self.odom_source = self.si.cfg["sim"].get("odom_source", "ground_truth") if (nav and loc == "amcl") else "ground_truth"
         self.odom_drift = float(self.si.cfg["sim"].get("odom_drift", 0.03))
         self._drift = np.zeros(3)      # accumulated odom drift [x, y, yaw] (noisy mode)
         self._prev_true = None

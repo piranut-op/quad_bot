@@ -414,7 +414,7 @@ class AutonomyNode(Node):
             self.pub_cmd.publish(t)
         st = self.mission.status()
         extra = dict(exploring=self.exploring, coverage=round(self._coverage(), 3),
-                     launch_mode=self.launch_mode)
+                     launch_mode=self.launch_mode, loc_source=self.loc_source)
         self.pub_status.publish(String(data=json.dumps(dict(auto_status=b.auto_status, **st, **extra))))
 
     # ---------- map/path publishing (4 Hz) ----------

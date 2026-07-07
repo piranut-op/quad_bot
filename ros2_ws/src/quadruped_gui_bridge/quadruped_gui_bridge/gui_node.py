@@ -28,7 +28,7 @@ from flask import Flask, Response, jsonify, request, render_template, send_from_
 
 from sensor_msgs.msg import Image, LaserScan
 from geometry_msgs.msg import Twist
-from std_msgs.msg import String, Float32MultiArray
+from std_msgs.msg import String, Float32MultiArray, Bool
 from std_srvs.srv import SetBool, Trigger
 from quadruped_interfaces.srv import AddWaypoint, AddZone, Snapshot
 from quadruped_interfaces.action import RunMission
@@ -75,6 +75,7 @@ class GuiBridge(Node):
         self.pub_gait = self.create_publisher(String, "/set_gait", 10)
         self.pub_mode = self.create_publisher(String, "/set_mode", 10)
         self.pub_beh = self.create_publisher(String, "/behavior", 10)
+        self.pub_explore = self.create_publisher(Bool, "/explore", 10)
         self.pub_pose = self.create_publisher(Float32MultiArray, "/set_pose", 10)
 
         # service / action clients
@@ -156,6 +157,8 @@ class GuiBridge(Node):
                 self.pub_beh.publish(String(data=b))
                 if b in ("stand", "sit"): self.gui_mode = "idle"
         if "mission" in c: self._mission(c)
+        if "explore" in c:
+            self.pub_explore.publish(Bool(data=bool(c["explore"])))
 
     def _set_teleop(self, tv):
         lo, hi = CFG["controller"].get("gait_speed", {}).get(self.gait, [0.06, CFG["controller"]["v_max"]])
