@@ -26,7 +26,7 @@ from rclpy.action import ActionClient
 from rclpy.qos import QoSProfile, QoSReliabilityPolicy, QoSDurabilityPolicy, QoSHistoryPolicy
 from flask import Flask, Response, jsonify, request, render_template, send_from_directory
 
-from sensor_msgs.msg import Image, LaserScan
+from sensor_msgs.msg import CompressedImage, LaserScan
 from geometry_msgs.msg import Twist
 from std_msgs.msg import String, Float32MultiArray, Bool
 from std_srvs.srv import SetBool, Trigger
@@ -66,7 +66,7 @@ class GuiBridge(Node):
         self.create_subscription(String, "/robot_state", self._on_state, REL)
         self.create_subscription(String, "/mission_status", lambda m: self._json(m, "mstatus"), REL)
         self.create_subscription(String, "/autonomy_map", lambda m: self._json(m, "amap"), REL)
-        self.create_subscription(Image, "/camera/image_raw", self._on_img, BEST)
+        self.create_subscription(CompressedImage, "/camera/image_raw/compressed", self._on_img, BEST)
         self.create_subscription(LaserScan, "/scan", self._on_scan, BEST)
         self.create_subscription(String, "/events", self._on_event, REL)
 
@@ -99,9 +99,9 @@ class GuiBridge(Node):
         try: setattr(self, attr, json.loads(m.data))
         except Exception: pass
     def _on_img(self, msg):
-        arr = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.width, 3)
-        ok, buf = cv2.imencode(".jpg", cv2.cvtColor(arr, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 80])
-        if ok: self.cam_jpeg = buf.tobytes()
+        # camera arrives as compressed JPEG from the sim -> relay the bytes directly
+        # (no deserialize of a 500 KB raw frame, no re-encode).
+        self.cam_jpeg = bytes(msg.data)
     def _on_scan(self, msg): self.scan = msg
     def _on_event(self, m):
         try:

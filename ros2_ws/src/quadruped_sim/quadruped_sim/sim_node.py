@@ -26,7 +26,7 @@ from rclpy.qos import QoSProfile, QoSReliabilityPolicy, QoSDurabilityPolicy, QoS
 from rclpy.callback_groups import ReentrantCallbackGroup
 
 from rosgraph_msgs.msg import Clock
-from sensor_msgs.msg import Image, CameraInfo, LaserScan, Imu, JointState, BatteryState
+from sensor_msgs.msg import Image, CompressedImage, CameraInfo, LaserScan, Imu, JointState, BatteryState
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import Twist, PoseArray, Pose, PoseStamped, TransformStamped
 from std_msgs.msg import String, Int32MultiArray, Float32MultiArray
@@ -85,7 +85,10 @@ class SimNode(Node):
 
         # ---- publishers ----
         self.pub_clock = self.create_publisher(Clock, "/clock", 10)
-        self.pub_img = self.create_publisher(Image, "/camera/image_raw", SENSOR_QOS)
+        # publish the camera as compressed JPEG (the sim already encodes it): ~15 KB
+        # vs a 500 KB raw Image -> far less serialization in the sim thread + no
+        # re-encode in the GUI. image_transport convention: <base>/compressed.
+        self.pub_img = self.create_publisher(CompressedImage, "/camera/image_raw/compressed", SENSOR_QOS)
         self.pub_caminfo = self.create_publisher(CameraInfo, "/camera/camera_info", LATCHED)
         self.pub_scan = self.create_publisher(LaserScan, "/scan", SENSOR_QOS)
         self.pub_odom = self.create_publisher(Odometry, "/odom", SENSOR_QOS)
@@ -129,18 +132,14 @@ class SimNode(Node):
         self.create_service(Trigger, "/tipover", self.on_tipover)
         self.create_service(Trigger, "/drain_battery", self.on_drain_battery)
 
-        # The CAMERA (the rate-critical, heavy 900 KB frame) is published from the
-        # SimInterface loop thread the instant it is rendered, so it never contends
-        # with the executor. Everything else runs on executor timers (a Reentrant
-        # group + MultiThreadedExecutor so they don't serialise).
+        # ALL sensor publishing runs in the SimInterface loop thread (via on_tick),
+        # decimated by tick count. Publishing from executor timers instead made those
+        # threads contend with the sim loop for the Python GIL and capped the sim at
+        # ~0.46x real time; doing it inline in the one sim thread removes that
+        # contention (the heavy camera frame was already published this way).
         self._pub_i = 0
         self.si.on_tick = self._sim_tick
         cbg = ReentrantCallbackGroup()
-        self.create_timer(1.0 / 20, self.tick_clock, callback_group=cbg)
-        self.create_timer(1.0 / 20, self.tick_fast, callback_group=cbg)   # odom/tf/imu/joints
-        self.create_timer(1.0 / 12, self.tick_scan, callback_group=cbg)
-        self.create_timer(1.0 / 8, self.tick_state, callback_group=cbg)
-        self.create_timer(1.0 / 3, self.tick_slow, callback_group=cbg)
         self._last_cmd_t = 0.0                    # /cmd_vel staleness -> stand
         self.create_timer(0.1, self.tick_cmd_watchdog, callback_group=cbg)
         self.publish_static_tf()
@@ -197,11 +196,19 @@ class SimNode(Node):
         return rclpy.time.Time(seconds=float(self.si.d.time)).to_msg()
 
     def _sim_tick(self, si):
-        # sim thread: publish the camera at its render cadence (every 4th ~100 Hz
-        # tick -> ~20-25 FPS) so the frame rate is never executor-limited.
+        # sim thread: publish everything here (decimated by tick count) so no
+        # executor timer competes with the sim loop for the GIL. The loop runs at
+        # ~100 Hz sim, so i%4 -> ~25 Hz sim, i%5 -> ~20 Hz (camera), etc.
         i = self._pub_i = self._pub_i + 1
-        if i % 4 == 0:
-            self.tick_camera()
+        try:
+            if i % 4 == 0:  self.tick_clock()
+            if i % 4 == 1:  self.tick_fast()        # odom/tf/imu/joints (offset phase)
+            if i % 5 == 0:  self.tick_camera()
+            if i % 8 == 3:  self.tick_scan()
+            if i % 10 == 5: self.tick_state()
+            if i % 33 == 0: self.tick_slow()
+        except Exception as e:
+            self.si.auto_status = f"publish error: {e}"
 
     def tick_clock(self):
         c = Clock(); c.clock = self.now(); self.pub_clock.publish(c)
@@ -255,14 +262,12 @@ class SimNode(Node):
         self.pub_joints.publish(js)
 
     def tick_camera(self):
-        frame = self.si.camera_frame()
-        if frame is None:
+        jpg = self.si.camera_jpeg()
+        if not jpg:
             return
-        img = Image(); img.header.stamp = self.now(); img.header.frame_id = "camera_link"
-        img.height, img.width = int(frame.shape[0]), int(frame.shape[1])
-        img.encoding = "rgb8"; img.is_bigendian = 0; img.step = img.width * 3
-        img.data = np.ascontiguousarray(frame).tobytes()
-        self.pub_img.publish(img)
+        ci = CompressedImage(); ci.header.stamp = self.now(); ci.header.frame_id = "camera_link"
+        ci.format = "jpeg"; ci.data = jpg if isinstance(jpg, (bytes, bytearray)) else bytes(jpg)
+        self.pub_img.publish(ci)
 
     def tick_scan(self):
         scan = self.si.scan()

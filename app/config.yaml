@@ -8,6 +8,7 @@ sim:
   mujoco_gl: "egl"                # offscreen render backend (egl|glfw|osmesa)
   control_rate_hz: 200            # sim/control loop target (mj timestep is 0.002 -> ~500Hz max)
   realtime: true                  # pace the loop to wall-clock
+  control_decim: 2                # recompute control every N physics substeps (2 -> ~250Hz); perf
   odom_source: "noisy"     # ground_truth | noisy (noisy = truth + accumulated drift, for SLAM/AMCL demo)
   odom_drift: 0.006               # noisy-odom drift per m (tuned so AMCL holds track)
   localization_source: "ground_truth"  # amcl attempted (2x); diverged on sparse map -> ground_truth fallback (see ARCHITECTURE.md)

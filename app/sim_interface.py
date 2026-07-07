@@ -44,6 +44,9 @@ class SimInterface:
         self.dt = float(self.m.opt.timestep)
         self.substeps = max(1, round(0.01 / self.dt))          # ~100 Hz outer loop
         self.outer_dt = self.substeps * self.dt
+        # recompute control every N physics substeps (physics ~500 Hz): 2 -> ~250 Hz
+        # control, a stable + cheaper alternative to re-solving every substep.
+        self._ctrl_decim = max(1, int(cfg["sim"].get("control_decim", 2)))
 
         cc = cfg["controller"]
         self.walker = AppWalker(self.m, cfg, cc["default_gait"])
@@ -297,8 +300,16 @@ class SimInterface:
                     self.autopilot(self)
                 except Exception as e:              # never let autonomy crash the loop
                     self.auto_status = f"autopilot error: {e}"
-            for _ in range(self.substeps):
-                self.d.ctrl[:] = self._control(cmd)
+            # Recompute control every `_ctrl_decim` physics substeps and hold the
+            # torque in between, instead of re-solving the gait+force QP on every
+            # 500 Hz substep (which was ~50% of the loop cost). 100 Hz was too slow
+            # (the trot fell); ~250 Hz keeps the gait stable at ~half the cost. The
+            # controller code is unchanged — only how often the wrapper calls it.
+            ctrl = self._control(cmd)
+            for i in range(self.substeps):
+                if i and i % self._ctrl_decim == 0:
+                    ctrl = self._control(cmd)
+                self.d.ctrl[:] = ctrl
                 mujoco.mj_step(self.m, self.d)
             self._update_movers()
             self.batt.update(self.d.ctrl, self.d.qvel[6:18], self.outer_dt,

@@ -67,7 +67,7 @@ Visualization Manager:
       Name: Camera
       Enabled: true
       Topic:
-        Value: /camera/image_raw
+        Value: /camera/image_raw/compressed
         Reliability Policy: Best Effort
   Tools:
     - Class: rviz_default_plugins/MoveCamera
