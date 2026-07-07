@@ -1,0 +1,165 @@
+# Quad-Bot Operator System
+
+A commercial-inspection-class operator console (Spot / ANYmal style) for the
+Unitree **Go2** quadruped, in **MuJoCo** simulation. One command launches the
+world, the robot, and a browser dashboard from which an operator can power the
+robot on/off, e-stop, teleop-drive it, watch live camera + LiDAR, build maps,
+click waypoint missions, draw no-go zones, run autonomous patrols/inspections
+with static **and** dynamic obstacle avoidance, use follow mode, and receive an
+auto-generated HTML mission report.
+
+Built **on top of** the existing gait controller (`TeleopWalker` in `teleop.py`,
+the project's M3 trot + gait library + turning). The locomotion code is **not
+modified** — new capability is added only by subclassing (`AppWalker` overrides
+the single sanctioned extension point, `stance_forces`, for adjustable body pose)
+and by driving the controller through its `cmd = [vx, vy, yaw_rate]` interface.
+
+---
+
+## Install
+
+Requires Python 3.10+ and a GPU/EGL-capable machine (offscreen rendering).
+
+```bash
+pip install -r requirements.txt
+```
+
+## Run
+
+```bash
+python app.py
+```
+
+Then open **http://127.0.0.1:8080** in a browser. (Host/port in `app/config.yaml`.)
+
+The simulation + control loop run in a background thread at ~100 Hz control /
+500 Hz physics, fully decoupled from the GUI. Rendering uses MuJoCo's offscreen
+EGL renderer; `app.py` sets `MUJOCO_GL=egl` automatically.
+
+---
+
+## Operator GUI guide
+
+The dashboard has three columns:
+
+**Top bar** — `POWER` (ON = stand + enable, OFF = lie down + disable), `E-STOP`
+(instant damp, also **spacebar**), mode buttons (Idle / Stand / Teleop /
+Autonomous / Follow), and `Open Report`.
+
+**Left** — **Camera** (live onboard feed with ArUco ID+box overlay; `Snapshot`
+saves a PNG, `Record` saves an MP4, `ArUco` toggles the overlay badge). **LiDAR**
+(top-down 2-D scan around the robot; the ring flashes on a proximity warning).
+
+**Centre** — **Map**: occupancy grid built live from LiDAR, robot pose + heading,
+trajectory, planned A\* path, numbered waypoints, no-go zones, moving obstacles.
+Tools:
+- **＋ Waypoint** — click the map to drop a numbered waypoint. **Shift-click** flags
+  it as an **Inspect** waypoint.
+- **▭ No-go zone** — click-drag a rectangle the planner treats as blocked.
+- Mission bar: `Execute` / `Pause` / `Resume` / `Abort`, `Patrol loop` checkbox,
+  `Clear WPs`, `Clear zones`.
+
+**Right** — **Telemetry** (state, gait, pose, cmd-vs-actual velocity, tilt,
+height, proximity, mission progress i/N + distance remaining, battery %).
+**Drive** (gait selector, speed slider, on-screen D-pad, careful-mode toggle).
+**Body Pose** (height / roll / pitch / yaw sliders). **Behaviors** (Stand Up,
+Sit / Lie, Self-Right, Return Home). **Status Log** (timestamped events; also
+written to `reports/events.csv`).
+
+### Teleop keys
+`W`/`S` forward/back · `A`/`D` strafe left/right · `Q`/`E` turn left/right ·
+`SPACE` E-STOP. On-screen D-pad mirrors these.
+
+### Running an inspection patrol
+1. `Execute` power (or Stand Up). 2. Click 3+ waypoints on the map;
+Shift-click near an ArUco marker to make it an **Inspect** waypoint. 3. Optionally
+tick `Patrol loop`. 4. `Execute`. The robot stands, plans an A\* route, drives
+waypoint-to-waypoint avoiding static + moving obstacles and no-go zones; at each
+Inspect waypoint it rotates to face the nearest marker, snapshots it, and logs the
+ID. 5. On completion, `Open Report`.
+
+### Follow mode
+Click **Follow**. The robot maintains a set standoff (config `follow.distance`)
+from the moving leader object, with obstacle avoidance still active.
+
+### Safety
+- **E-STOP** (button/spacebar) overrides every mode and instantly damps the joints.
+- **Fall** (tilt/height threshold) → auto **self-right** → mission resumes.
+- **Battery < 20 %** → automatic **Return Home**.
+- **Watchdog**: if the control loop stalls > 0.5 s, a safe-stop is forced and logged.
+
+---
+
+## Architecture
+
+```
+app.py                      entry point: build subsystems, start sim thread, serve GUI
+app/config.yaml             ALL tunables (speeds, radii, rates, battery, thresholds)
+app/config.py               config loader
+app/sim_interface.py        SimInterface: threaded sim+control loop, command API, snapshot
+app/controller.py           AppWalker(TeleopWalker): body pose/height + stand mode (wrapper only)
+app/sensors.py              Camera (onboard+overview), Lidar (ray-cast), IMU, Battery
+app/perception.py           ArUco detect/overlay, snapshot PNG, MP4 record
+app/safety.py               EventLog (+CSV), Watchdog, fall detection
+app/autonomy/mapping.py     Mapper: occupancy grid, no-go zones, dynamic-obstacle disks
+app/autonomy/planner.py     Planner: A* over the inflated grid + line-of-sight smoothing
+app/autonomy/mission.py     Mission: waypoint list + full autopilot state machine
+app/reporting.py            self-contained HTML mission report -> /reports
+app/gui/                    Flask server + dashboard (index.html, app.js, style.css)
+mujoco_menagerie/unitree_go2/world.xml   extended world (obstacles/markers/movers/terrain)
+```
+
+The **control loop never blocks on the GUI**: the sim thread owns MjData + the GL
+context and publishes thread-safe snapshots / JPEG frames; Flask only reads those
+and forwards commands. MjData is mutated only inside the loop thread (GUI actions
+that touch it are queued).
+
+**Localization** uses the simulator's **ground-truth base pose** (documented in
+`sensors.py`) — standing in for a perfect external system (mocap / RTK). All other
+sensing (camera, LiDAR, IMU, contact) is simulated realistically.
+
+**GUI choice — Flask, not Qt:** MuJoCo owns its EGL/GL context for the camera
+render in the sim thread; a browser dashboard fully decouples that render/control
+loop from the UI with zero GL-context sharing (the spec's sanctioned fallback), is
+robust headlessly, and never blocks the loop.
+
+---
+
+## Configuration
+
+Everything tunable lives in `app/config.yaml`: control rates, speeds, gait speed
+bands, camera/LiDAR params, battery model, occupancy-grid resolution/extent,
+planner inflation + replan period, avoidance radii, follow distance, safety
+thresholds, and GUI host/port. Edit and restart `python app.py`.
+
+---
+
+## Known limitations (honest)
+
+- **Gaits:** `trot` (default, used by all autonomy) is rock-solid. `walk` (crawl)
+  is a property of the base M3 controller — it is only stable in a narrow speed
+  band (~0.3 m/s), so the GUI commands it only within that band. **`pace`,
+  `bound`, `gallop` are unstable in the base controller and will fall** — they are
+  offered in the selector (marked *unstable*) for completeness only. This is a
+  limit of the existing stance controller, which was not rewritten.
+- **Terrain (ramp / stairs / rough patch):** present as a marked **demo zone**.
+  The trot controller is not a stair-climber; driving onto the staircase or steep
+  ramp can destabilize it. Not attempted — kept for visualization per spec.
+- **Self-right** is a recovery **reset to an upright stand in place**, not a full
+  articulated get-up maneuver (out of scope; a real get-up is a dedicated
+  controller-design problem).
+- **Localization is ground-truth** (documented) — no SLAM. Mapping is real
+  (occupancy from LiDAR); pose is from the simulator.
+- **Simulation only.** No hardware. (The wider project has a separate, untested
+  Go2 hardware bring-up path; this operator system is sim-only.)
+
+---
+
+## Outputs
+
+- `reports/report_*.html` — mission report (summary, waypoint table, inspection
+  snapshots with marker IDs, path plot, event log, battery usage).
+- `reports/snapshots/*.png` — manual + inspection snapshots.
+- `reports/videos/*.mp4` — recordings.
+- `reports/events.csv` — every event, timestamped.
+- `debug/*.png` — build-verification screenshots (checkpoints).

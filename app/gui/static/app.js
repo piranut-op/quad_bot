@@ -1,0 +1,241 @@
+"use strict";
+// Quad-Bot operator console client. Polls /api/state + /api/lidar + /api/map,
+// streams the camera as an <img> MJPEG, and POSTs operator commands to /api/cmd.
+const $ = s => document.querySelector(s);
+const post = (body) => fetch("/api/cmd", {method:"POST", headers:{"Content-Type":"application/json"},
+                                          body:JSON.stringify(body)}).catch(()=>{});
+const jpost = (url, body) => fetch(url, {method:"POST", headers:{"Content-Type":"application/json"},
+                                        body:JSON.stringify(body||{})}).then(r=>r.json()).catch(()=>({}));
+
+let S = {};                       // latest telemetry
+const EXT = CFG.mapping.size_m;   // [xmin,xmax,ymin,ymax]
+let tool = "waypoint";
+let recording = false;
+let arucoOn = true;
+
+// ---------------- teleop (keyboard + on-screen dpad) ----------------
+const keys = new Set();
+const KEYMAP = {  // key -> [axis, value];  axis 0=vx,1=vy,2=yaw
+  "W":[0,1], "S":[0,-1], "A":[1,1], "D":[1,-1], "Q":[2,1], "E":[2,-1] };
+function sendTeleop(){
+  const t=[0,0,0];
+  for(const k of keys){ const m=KEYMAP[k]; if(m) t[m[0]]+=m[1]; }
+  post({mode:"teleop", teleop:t});
+}
+function keyDown(k){
+  k=k.toUpperCase();
+  if(k===" "){ toggleEstop(true); return; }
+  if(KEYMAP[k] && !keys.has(k)){ keys.add(k); sendTeleop(); }
+}
+function keyUp(k){ k=k.toUpperCase(); if(keys.delete(k)) sendTeleop(); }
+document.addEventListener("keydown", e=>{ if(e.repeat) return;
+  if(e.key===" "){e.preventDefault(); keyDown(" ");} else keyDown(e.key); });
+document.addEventListener("keyup", e=> keyUp(e.key));
+// on-screen dpad mirrors the keys
+document.querySelectorAll(".dp").forEach(b=>{
+  const k=b.dataset.k;
+  const dn=e=>{e.preventDefault(); if(k===" ") post({behavior:"stop"}); else keyDown(k);};
+  const up=e=>{e.preventDefault(); if(k!==" ") keyUp(k);};
+  b.addEventListener("mousedown",dn); b.addEventListener("mouseup",up);
+  b.addEventListener("mouseleave",up); b.addEventListener("touchstart",dn); b.addEventListener("touchend",up);
+});
+
+// ---------------- top controls ----------------
+$("#btn-power").onclick = ()=> post({power: !(S.power)});
+function toggleEstop(force){ const on = force!==undefined ? force : !(S.estop); post({estop:on}); }
+$("#btn-estop").onclick = ()=> toggleEstop();
+$("#btn-report").onclick = async ()=>{ const r=await jpost("/api/report"); if(r.ok) window.open(r.path,"_blank"); else alert("No report yet - run or finish a mission first."); };
+document.querySelectorAll(".mode").forEach(b=> b.onclick=()=>{
+  const md=b.dataset.mode;
+  if(md==="stand") post({behavior:"stand"}); else post({mode:md});
+});
+
+// ---------------- gait selector ----------------
+const GAITS=[["walk",""],["trot",""],["pace","unstable"],["bound","unstable"],["gallop","unstable"]];
+const gc=$("#gaits");
+GAITS.forEach(([g,cls])=>{ const b=document.createElement("button");
+  b.className="btn "+cls; b.textContent=g; b.dataset.gait=g;
+  if(cls) b.title="Unstable in the base M3 controller - may fall (see README).";
+  b.onclick=()=>post({gait:g}); gc.appendChild(b); });
+
+// ---------------- sliders ----------------
+$("#sp-speed").oninput = e=>{ $("#sp-speed-v").textContent=e.target.value+"%"; post({speed:e.target.value/100}); };
+const HR=CFG.controller.pose_height_range, RP=CFG.controller.pose_rp_range_deg;
+function setupPose(){
+  const h=$("#ps-h"); h.min=HR[0]*100; h.max=HR[1]*100; h.value=CFG.controller.stand_height*100;
+  const r=$("#ps-r"), p=$("#ps-p"), y=$("#ps-y");
+  r.min=-RP;r.max=RP;r.value=0; p.min=-RP;p.max=RP;p.value=0; y.min=-180;y.max=180;y.value=0;
+  const upd=()=>{ $("#ps-h-v").textContent=(h.value/100).toFixed(2)+"m";
+    $("#ps-r-v").textContent=r.value+"°"; $("#ps-p-v").textContent=p.value+"°"; $("#ps-y-v").textContent=y.value+"°";
+    post({pose:{height:h.value/100, roll:+r.value, pitch:+p.value, yaw:+y.value}}); };
+  [h,r,p,y].forEach(el=>el.oninput=upd); upd();
+}
+setupPose();
+$("#ps-reset").onclick=()=>{ $("#ps-h").value=CFG.controller.stand_height*100;
+  ["#ps-r","#ps-p","#ps-y"].forEach(s=>$(s).value=0); $("#ps-h").oninput(); };
+$("#chk-careful").onchange = e=> post({careful:e.target.checked});
+
+// ---------------- behaviors ----------------
+document.querySelectorAll("[data-beh]").forEach(b=> b.onclick=()=>{
+  if(b.dataset.beh==="home") post({mission:"return_home"}); else post({behavior:b.dataset.beh}); });
+
+// ---------------- perception buttons (CP5) ----------------
+$("#btn-snap").onclick = async ()=>{ const r=await jpost("/api/snapshot");
+  flash($("#btn-snap"), r.ok? "Saved":"n/a"); };
+$("#btn-rec").onclick = async ()=>{ recording=!recording; const r=await jpost("/api/record",{on:recording});
+  recording=!!r.recording; $("#btn-rec").classList.toggle("active",recording);
+  $("#btn-rec").textContent = recording? "⏹ Stop":"⏺ Record"; };
+$("#chk-aruco").onchange = e=> arucoOn=e.target.checked;
+function flash(el,txt){ const o=el.textContent; el.textContent=txt; setTimeout(()=>el.textContent=o,700); }
+
+// ---------------- waypoint / zone tools ----------------
+document.querySelectorAll(".tool").forEach(b=> b.onclick=()=>{
+  document.querySelectorAll(".tool").forEach(x=>x.classList.remove("active"));
+  b.classList.add("active"); tool=b.dataset.tool; });
+$("#wp-exec").onclick=()=>post({mission:"execute", patrol:$("#wp-patrol").checked});
+$("#wp-pause").onclick=()=>post({mission:"pause"});
+$("#wp-resume").onclick=()=>post({mission:"resume"});
+$("#wp-abort").onclick=()=>post({mission:"abort"});
+$("#wp-clear").onclick=()=>jpost("/api/waypoints",{op:"clear"});
+$("#zone-clear").onclick=()=>jpost("/api/zones",{op:"clear"});
+$("#wp-patrol").onchange=e=>post({mission:"patrol", patrol:e.target.checked});
+
+// map click / drag -> world coords
+const mapC=$("#map"), mx=mapC.getContext("2d");
+function toWorld(ev){ const r=mapC.getBoundingClientRect();
+  const px=(ev.clientX-r.left)/r.width, py=(ev.clientY-r.top)/r.height;
+  return [EXT[0]+px*(EXT[1]-EXT[0]), EXT[3]-py*(EXT[3]-EXT[2])]; }
+let dragStart=null;
+mapC.addEventListener("mousedown", ev=>{ dragStart=toWorld(ev); });
+mapC.addEventListener("mouseup", ev=>{
+  if(!dragStart) return; const w=toWorld(ev); const a=dragStart; dragStart=null;
+  if(tool==="waypoint"){
+    const inspect = ev.shiftKey;
+    jpost("/api/waypoints",{op:"add", x:w[0], y:w[1], inspect});
+  } else if(tool==="zone"){
+    jpost("/api/zones",{op:"add", x0:Math.min(a[0],w[0]), x1:Math.max(a[0],w[0]),
+                        y0:Math.min(a[1],w[1]), y1:Math.max(a[1],w[1])});
+  }
+});
+
+// ---------------- rendering: world<->canvas ----------------
+function W2C(c,x,y){ return [ (x-EXT[0])/(EXT[1]-EXT[0])*c.width, (EXT[3]-y)/(EXT[3]-EXT[2])*c.height ]; }
+
+let MAP=null;
+async function pollMap(){ try{ MAP=await (await fetch("/api/map")).json(); }catch(e){} }
+function drawMap(){
+  const c=mapC, g=mx; g.clearRect(0,0,c.width,c.height);
+  // occupancy grid image (if ready)
+  if(MAP && MAP.ready && MAP.grid){
+    const im=new Image(); im.onload=()=>g.drawImage(im,0,0,c.width,c.height);
+    im.src="data:image/png;base64,"+MAP.grid;
+  } else { g.fillStyle="#0a0e14"; g.fillRect(0,0,c.width,c.height); }
+  // grid lines
+  g.strokeStyle="#1b2434"; g.lineWidth=1;
+  for(let xw=Math.ceil(EXT[0]); xw<=EXT[1]; xw++){ const p=W2C(c,xw,0); g.beginPath(); g.moveTo(p[0],0); g.lineTo(p[0],c.height); g.stroke(); }
+  for(let yw=Math.ceil(EXT[2]); yw<=EXT[3]; yw++){ const p=W2C(c,0,yw); g.beginPath(); g.moveTo(0,p[1]); g.lineTo(c.width,p[1]); g.stroke(); }
+  // no-go zones
+  (MAP&&MAP.zones||[]).forEach(z=>{ const a=W2C(c,z[0],z[3]), b=W2C(c,z[1],z[2]);
+    g.fillStyle="#ff4d4f22"; g.strokeStyle="#ff4d4f"; g.setLineDash([5,3]);
+    g.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]); g.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1]); g.setLineDash([]); });
+  // home
+  const hp=W2C(c,0,0); g.fillStyle="#39d35333"; g.strokeStyle="#39d353";
+  g.beginPath(); g.arc(hp[0],hp[1],10,0,7); g.fill(); g.stroke();
+  g.fillStyle="#39d353"; g.font="10px sans-serif"; g.fillText("HOME",hp[0]+8,hp[1]-8);
+  // planned path
+  if(MAP&&MAP.path&&MAP.path.length){ g.strokeStyle="#3fb6ff"; g.lineWidth=2; g.beginPath();
+    MAP.path.forEach((p,i)=>{ const q=W2C(c,p[0],p[1]); i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]); }); g.stroke(); }
+  // trajectory
+  if(MAP&&MAP.trail&&MAP.trail.length){ g.strokeStyle="#5b6b82"; g.lineWidth=1.5; g.beginPath();
+    MAP.trail.forEach((p,i)=>{ const q=W2C(c,p[0],p[1]); i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]); }); g.stroke(); }
+  // moving obstacles
+  (MAP&&MAP.movers||[]).forEach(m=>{ const q=W2C(c,m[0],m[1]); g.fillStyle="#ff9800";
+    g.beginPath(); g.arc(q[0],q[1],6,0,7); g.fill(); });
+  // leader
+  if(MAP&&MAP.leader){ const q=W2C(c,MAP.leader[0],MAP.leader[1]); g.fillStyle="#2b8fd6";
+    g.fillRect(q[0]-5,q[1]-5,10,10); }
+  // waypoints
+  (MAP&&MAP.waypoints||[]).forEach((w,i)=>{ const q=W2C(c,w.x,w.y);
+    g.fillStyle=w.done?"#5b6b82":(w.inspect?"#ffb020":"#3fb6ff");
+    g.beginPath(); g.arc(q[0],q[1],9,0,7); g.fill();
+    g.fillStyle="#04121f"; g.font="bold 11px sans-serif"; g.textAlign="center"; g.textBaseline="middle";
+    g.fillText((i+1),q[0],q[1]); g.textAlign="start"; g.textBaseline="alphabetic";
+    if(w.inspect){ g.fillStyle="#ffb020"; g.fillText("🔍",q[0]+9,q[1]-9);} });
+  // robot pose + heading
+  if(S.x!==undefined){ const q=W2C(c,S.x,S.y); const yaw=(S.yaw||0)*Math.PI/180;
+    g.save(); g.translate(q[0],q[1]); g.rotate(-yaw);
+    g.fillStyle=S.fallen?"#ff4d4f":"#e6edf3"; g.beginPath();
+    g.moveTo(11,0); g.lineTo(-7,-7); g.lineTo(-7,7); g.closePath(); g.fill(); g.restore();
+    // warning radius
+    if(S.proximity_warn){ g.strokeStyle="#ff4d4f88"; const rr=CFG.avoidance.warning_radius/(EXT[1]-EXT[0])*c.width;
+      g.beginPath(); g.arc(q[0],q[1],rr,0,7); g.stroke(); }
+  }
+}
+
+// ---------------- lidar panel ----------------
+const lidC=$("#lidar"), lx=lidC.getContext("2d");
+let SCAN=null;
+async function pollLidar(){ try{ SCAN=await (await fetch("/api/lidar")).json(); }catch(e){} }
+function drawLidar(){
+  const c=lidC, g=lx, cx=c.width/2, cy=c.height/2; g.clearRect(0,0,c.width,c.height);
+  g.fillStyle="#0a0e14"; g.fillRect(0,0,c.width,c.height);
+  const rmax=(SCAN&&SCAN.range_max)||5, scl=(Math.min(cx,cy)*0.92)/rmax;
+  g.strokeStyle="#1b2434";
+  [1,2,3,4,5].forEach(r=>{ if(r<=rmax){ g.beginPath(); g.arc(cx,cy,r*scl,0,7); g.stroke(); }});
+  // warning ring
+  g.strokeStyle="#f5a62366"; g.beginPath(); g.arc(cx,cy,CFG.avoidance.warning_radius*scl,0,7); g.stroke();
+  (SCAN&&SCAN.points||[]).forEach(p=>{ const px=cx+p[1]*scl*-1, py=cy-p[0]*scl; // body x up, y left->left
+    g.fillStyle="#39d353"; g.beginPath(); g.arc(px,py,2.5,0,7); g.fill(); });
+  // robot
+  g.fillStyle="#3fb6ff"; g.beginPath(); g.moveTo(cx,cy-8); g.lineTo(cx-6,cy+6); g.lineTo(cx+6,cy+6); g.closePath(); g.fill();
+}
+
+// ---------------- telemetry + log ----------------
+function cls(v,warn,bad){ return v>=bad?"bad":v>=warn?"warn":""; }
+function telem(){
+  const t=$("#telemetry");
+  const rows=[
+    ["State", (S.estop?"E-STOP":(S.fallen?"FALLEN":(S.auto_status||S.mode||"-"))).toUpperCase(),
+      S.estop||S.fallen?"bad":""],
+    ["Gait", S.gait||"-", ""],
+    ["Pos", (S.x??0).toFixed(2)+", "+(S.y??0).toFixed(2), ""],
+    ["Heading", (S.yaw??0).toFixed(0)+"°", ""],
+    ["Tilt", (S.tilt??0).toFixed(1)+"°", cls(S.tilt||0,15,35)],
+    ["Height", ((S.height??0)*1000).toFixed(0)+" mm", ""],
+    ["Cmd vel", (S.speed_cmd??0).toFixed(2)+" m/s", ""],
+    ["Act vel", (S.speed_act??0).toFixed(2)+" m/s", ""],
+    ["Proximity", (S.min_range??9).toFixed(2)+" m", S.proximity_warn?"warn":""],
+    ["Mission", S.mission_progress||"—", ""],
+  ];
+  t.innerHTML = rows.map(r=>`<div class="k">${r[0]}</div><div class="v ${r[2]}">${r[1]}</div>`).join("");
+  // battery
+  const b=S.battery??100; $("#batt-fill").style.width=b+"%";
+  $("#batt-fill").style.background = b<20?"linear-gradient(90deg,#c92a2a,#ff4d4f)":b<50?"linear-gradient(90deg,#e8a13a,#f5c542)":"linear-gradient(90deg,#2f9e44,#39d353)";
+  $("#batt-txt").textContent = b.toFixed(0)+"%  ·  "+(S.watts??0).toFixed(0)+" W";
+  // top-control states
+  $("#btn-power").classList.toggle("on", !!S.power);
+  $("#btn-power").textContent = S.power?"⏻ POWERED":"⏻ POWER";
+  $("#btn-estop").classList.toggle("on", !!S.estop);
+  document.querySelectorAll(".mode").forEach(m=> m.classList.toggle("active", m.dataset.mode===S.mode ||
+    (m.dataset.mode==="stand" && S.posture==="stand" && S.mode==="idle")));
+  document.querySelectorAll("[data-gait]").forEach(g=> g.classList.toggle("active", g.dataset.gait===S.gait));
+  // proximity indicator + camera badge
+  $("#prox").classList.toggle("warn", !!S.proximity_warn);
+  const badge=$("#cam-badge");
+  badge.innerHTML = (arucoOn && S.markers && S.markers.length)?
+     S.markers.map(m=>`<span class="tag">ID ${m}</span>`).join("")+"<span class='muted'>marker</span>":"";
+}
+async function pollLog(){
+  try{ const ev=await (await fetch("/api/events")).json();
+    $("#log").innerHTML = ev.slice(-40).map(e=>
+      `<div class="e ${e.type}"><span class="t">${e.wall}</span> ${e.message}</div>`).join(""); }catch(e){}
+}
+
+// ---------------- loops ----------------
+async function pollState(){ try{ S=await (await fetch("/api/state")).json(); }catch(e){} telem(); }
+setInterval(pollState, 1000/CFG.gui.state_rate_hz);
+setInterval(()=>{ pollLidar(); }, 120);
+setInterval(()=>{ pollMap(); }, 250);
+setInterval(pollLog, 700);
+function raf(){ drawMap(); drawLidar(); requestAnimationFrame(raf); }
+raf();

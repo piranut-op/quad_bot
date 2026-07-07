@@ -1,0 +1,106 @@
+# =============================================================================
+# Quad-Bot operator system - single source of tunables.
+# Every module reads from here (app.config.CFG). Edit values, restart app.py.
+# =============================================================================
+
+sim:
+  world: "mujoco_menagerie/unitree_go2/world.xml"   # relative to project root
+  mujoco_gl: "egl"                # offscreen render backend (egl|glfw|osmesa)
+  control_rate_hz: 200            # sim/control loop target (mj timestep is 0.002 -> ~500Hz max)
+  realtime: true                  # pace the loop to wall-clock
+
+controller:
+  default_gait: "trot"            # walk|trot (others exist but fall - see README)
+  v_max: 0.45                     # max forward/strafe speed (m/s) at slider=100%
+  yaw_rate_max: 0.6               # max yaw rate (rad/s)
+  stand_height: 0.30              # nominal body height (m)  [= walk.WALK_H]
+  sit_height: 0.14                # lowered body height for sit / power-off (m)
+  careful_speed_scale: 0.5        # speed multiplier in careful mode
+  # per-gait commanded-speed band [min, max] (m/s). The base 'walk' crawl gait is
+  # only stable in a narrow high band (it needs forward momentum; it diverges
+  # below ~0.2 m/s). 'trot' is rock-solid across the full range and is what
+  # autonomy uses. pace/bound/gallop are unstable in the base M3 controller.
+  gait_speed:
+    walk:   [0.28, 0.34]
+    trot:   [0.06, 0.45]
+    pace:   [0.06, 0.30]
+    bound:  [0.06, 0.30]
+    gallop: [0.06, 0.35]
+  careful_height: 0.26            # lowered height in careful mode (m)
+  pose_height_range: [0.22, 0.32] # slider clamp for body-height pose (m)
+  pose_rp_range_deg: 12.0         # slider clamp for roll/pitch pose offset (deg)
+
+camera:
+  width: 640
+  height: 480
+  fps: 20                         # onboard camera stream rate (>=10 required)
+  fwd_offset: 1.0                 # look-at point this far ahead of body (m)
+  elevation_deg: -8.0             # downward tilt of onboard view
+  distance: 0.35                  # camera standoff behind head (m)
+  overview_fps: 12                # 3rd-person world overview stream rate
+
+lidar:
+  n_beams: 72                     # planar rays over 360 deg (5 deg resolution)
+  range_max: 5.0                  # max detection range (m)
+  rate_hz: 15                     # scan rate (>=5 required)
+  height: 0.25                    # ray-cast plane height above floor (m)
+  obstacle_group: 4               # geom group used for obstacles (mask lidar to this)
+
+battery:
+  capacity_wh: 30.0               # usable pack energy (Wh) - small so demos drain visibly
+  idle_watts: 25.0                # baseline electronics draw (W)
+  motion_efficiency: 0.4          # mech->elec efficiency for the joint-power term
+  drain_scale: 3.0               # demo accelerator (multiplies consumption); low enough
+                                 # that a normal patrol completes, high enough to see % move
+  low_return_pct: 20.0            # auto return-to-home below this %
+  critical_pct: 5.0               # force safe-stop below this %
+
+mapping:
+  resolution: 0.10                # occupancy grid cell size (m)
+  size_m: [ -2.0, 11.0, -4.0, 5.0 ]   # world extents [xmin, xmax, ymin, ymax]
+  hit_logodds: 0.85               # log-odds increment on a lidar hit
+  miss_logodds: -0.4              # log-odds decrement along a free ray
+  occ_threshold: 0.6              # prob above which a cell is "occupied"
+
+planner:
+  inflation_radius: 0.45          # obstacle inflation for A* (m). MUST exceed stop_radius
+                                  # so a planned path never sits inside the emergency-stop
+                                  # band (else the robot freezes hugging an inflated wall).
+  replan_period_s: 0.35           # re-run A* at least this often during nav
+  waypoint_tol: 0.28              # reached-radius for a waypoint (m)
+  goal_slowdown: 0.6              # start slowing within this distance of goal (m)
+
+avoidance:
+  warning_radius: 0.70            # proximity warning + speed-limit onset (m)
+  stop_radius: 0.28               # emergency stop distance (m) - < inflation_radius
+  min_speed_scale: 0.22           # floor on speed scaling near obstacles
+  dynamic_radius: 0.65            # planner blocked-disk radius around a moving obstacle (m)
+  dynamic_brake: true             # omnidirectional slow/stop when a mover is close (any bearing)
+  mover_radius: 0.22              # assumed moving-obstacle radius for the dynamic brake (m)
+  yield_radius: 0.45              # if a mover's surface is within this, actively back away
+                                  # (a kinematic mover would otherwise ram a merely-stopped robot)
+  heading_gain: 1.6               # P-gain: heading error (rad) -> yaw-rate cmd
+  approach_speed: 0.35            # nominal autonomous cruise speed (m/s)
+
+follow:
+  distance: 1.2                   # desired standoff from leader (m)
+  distance_tol: 0.25              # deadband around desired standoff (m)
+  max_speed: 0.4                  # follow speed cap (m/s)
+
+safety:
+  fall_tilt_deg: 50.0             # tilt above which the robot is "fallen"
+  fall_height: 0.15               # body height below which it is "fallen" (m)
+  watchdog_s: 0.5                 # control-loop stall tolerance before safe-stop
+  estop_ramp_s: 0.3               # not used for damp; kept for reference
+
+report:
+  dir: "reports"
+  snapshot_dir: "reports/snapshots"
+
+logging:
+  csv_path: "reports/events.csv"
+
+gui:
+  host: "127.0.0.1"
+  port: 8080
+  state_rate_hz: 20               # telemetry/state push rate to the browser

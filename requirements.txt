@@ -1,0 +1,12 @@
+# Quad-Bot operator system - pip-installable dependencies (tested versions noted).
+# Install into the same environment that already runs the sim (M1-M5 stack).
+#
+#   pip install -r requirements.txt
+#
+mujoco>=3.9,<3.11            # physics + offscreen rendering (tested 3.10.0)
+numpy>=1.24,<2              # tested 1.26.4
+scipy>=1.10                 # occupancy inflation (ndimage) + MPC (transitive via teleop)
+osqp>=0.6                   # convex-MPC QP solver (transitive import via teleop.py)
+opencv-contrib-python>=4.8  # camera encode, ArUco detect/overlay, MP4 record (tested 4.12.0)
+Flask>=2.3                  # operator dashboard web server
+PyYAML>=6.0                 # single YAML config

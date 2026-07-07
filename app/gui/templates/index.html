@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Quad-Bot Operator Console</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"/>
+</head>
+<body>
+<script>const CFG = {{ cfg|tojson }};</script>
+
+<header class="topbar">
+  <div class="brand">🐕‍🦺 QUAD-BOT <span>Operator Console</span></div>
+  <div class="top-controls">
+    <button id="btn-power" class="btn pill">⏻ POWER</button>
+    <button id="btn-estop" class="btn estop">■ E-STOP</button>
+    <div class="modeset" id="modeset">
+      <button class="btn mode" data-mode="idle">Idle</button>
+      <button class="btn mode" data-mode="stand">Stand</button>
+      <button class="btn mode" data-mode="teleop">Teleop</button>
+      <button class="btn mode" data-mode="auto">Autonomous</button>
+      <button class="btn mode" data-mode="follow">Follow</button>
+    </div>
+    <button id="btn-report" class="btn">📄 Open Report</button>
+  </div>
+</header>
+
+<main class="grid">
+  <!-- ============ LEFT: camera + lidar ============ -->
+  <section class="col-left">
+    <div class="panel">
+      <div class="panel-h">CAMERA <span class="muted" id="cam-fps"></span>
+        <span class="spacer"></span>
+        <button class="btn sm" id="btn-snap">📷 Snapshot</button>
+        <button class="btn sm" id="btn-rec">⏺ Record</button>
+        <label class="chk"><input type="checkbox" id="chk-aruco" checked/> ArUco</label>
+      </div>
+      <div class="cam-wrap">
+        <img id="cam" src="/api/camera" alt="camera"/>
+        <div id="cam-badge" class="cam-badge"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">LiDAR <span class="muted">2-D scan (body frame)</span>
+        <span class="spacer"></span><span id="prox" class="prox">●</span></div>
+      <canvas id="lidar" width="300" height="300"></canvas>
+    </div>
+  </section>
+
+  <!-- ============ CENTER: map ============ -->
+  <section class="col-mid">
+    <div class="panel tall">
+      <div class="panel-h">MAP <span class="muted">occupancy · pose · path · waypoints · zones</span>
+        <span class="spacer"></span>
+        <div class="tool-tabs">
+          <button class="btn sm tool active" data-tool="waypoint">＋ Waypoint</button>
+          <button class="btn sm tool" data-tool="zone">▭ No-go zone</button>
+          <button class="btn sm tool" data-tool="pan">✋ View</button>
+        </div>
+      </div>
+      <canvas id="map" width="720" height="600"></canvas>
+      <div class="map-actions">
+        <button class="btn sm" id="wp-exec">▶ Execute</button>
+        <button class="btn sm" id="wp-pause">⏸ Pause</button>
+        <button class="btn sm" id="wp-resume">⏯ Resume</button>
+        <button class="btn sm" id="wp-abort">⏹ Abort</button>
+        <label class="chk"><input type="checkbox" id="wp-patrol"/> Patrol loop</label>
+        <span class="spacer"></span>
+        <button class="btn sm" id="wp-clear">🗑 Clear WPs</button>
+        <button class="btn sm" id="zone-clear">🗑 Clear zones</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ RIGHT: telemetry + controls + log ============ -->
+  <section class="col-right">
+    <div class="panel">
+      <div class="panel-h">TELEMETRY</div>
+      <div class="telemetry" id="telemetry"></div>
+      <div class="battery"><div id="batt-fill" class="battery-fill"></div><span id="batt-txt">--</span></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">DRIVE</div>
+      <div class="gaits" id="gaits"></div>
+      <div class="slider-row"><label>Speed</label>
+        <input type="range" id="sp-speed" min="0" max="100" value="70"/><span id="sp-speed-v">70%</span></div>
+      <div class="dpad">
+        <button class="btn dp" data-k="Q">⟲</button>
+        <button class="btn dp" data-k="W">▲</button>
+        <button class="btn dp" data-k="E">⟳</button>
+        <button class="btn dp" data-k="A">◀</button>
+        <button class="btn dp" data-k=" ">■</button>
+        <button class="btn dp" data-k="D">▶</button>
+        <span></span>
+        <button class="btn dp" data-k="S">▼</button>
+        <span></span>
+      </div>
+      <label class="chk big"><input type="checkbox" id="chk-careful"/> Careful mode (slow + low)</label>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">BODY POSE</div>
+      <div class="slider-row"><label>Height</label><input type="range" id="ps-h"/><span id="ps-h-v"></span></div>
+      <div class="slider-row"><label>Roll</label><input type="range" id="ps-r"/><span id="ps-r-v"></span></div>
+      <div class="slider-row"><label>Pitch</label><input type="range" id="ps-p"/><span id="ps-p-v"></span></div>
+      <div class="slider-row"><label>Yaw</label><input type="range" id="ps-y"/><span id="ps-y-v"></span></div>
+      <button class="btn sm" id="ps-reset">Reset pose</button>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">BEHAVIORS</div>
+      <div class="behaviors">
+        <button class="btn" data-beh="stand">Stand Up</button>
+        <button class="btn" data-beh="sit">Sit / Lie</button>
+        <button class="btn" data-beh="self_right">Self-Right</button>
+        <button class="btn" data-beh="home">Return Home</button>
+      </div>
+    </div>
+
+    <div class="panel grow">
+      <div class="panel-h">STATUS LOG</div>
+      <div id="log" class="log"></div>
+    </div>
+  </section>
+</main>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
