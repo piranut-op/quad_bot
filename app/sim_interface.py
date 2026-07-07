@@ -265,6 +265,16 @@ class SimInterface:
             try:
                 import mujoco.viewer as mjv        # 'as' alias: do NOT shadow module-level `mujoco`
                 self._viewer = mjv.launch_passive(self.m, self.d)
+                # obstacles/movers/leader live in a dedicated geom group; the viewer
+                # hides it by default (only draws groups 0-2), so the boxes/walls that
+                # ARE visible in the camera feed were missing from the window. Enable
+                # that group here so the viewer matches the camera view.
+                try:
+                    grp = int(self.cfg["lidar"]["obstacle_group"])
+                    with self._viewer.lock():
+                        self._viewer.opt.geomgroup[grp] = 1
+                except Exception:
+                    pass
                 self.events.log("system", "MuJoCo viewer window opened", self.d.time)
             except Exception as e:
                 self.events.log("fault", f"viewer open failed: {e}", self.d.time)
