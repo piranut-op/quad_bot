@@ -16,25 +16,65 @@ and by driving the controller through its `cmd = [vx, vy, yaw_rate]` interface.
 
 ---
 
-## Install
+## Run — hybrid ROS 2 architecture (primary)
 
-Requires Python 3.10+ and a GPU/EGL-capable machine (offscreen rendering).
+The system now runs as a **hybrid ROS 2 (Humble) architecture**: the MuJoCo
+physics + gait controller stay native inside one sim-bridge node; sensors
+(camera/LiDAR/odom+TF/IMU), the occupancy map, the planned path, `/cmd_vel`, and
+the mission (as an action) are standard ROS 2 topics/actions; the web GUI is an
+`rclpy` node. See `docs/ARCHITECTURE.md` for the decision table + node/topic graph.
 
+### Prerequisites
+- ROS 2 **Humble** sourced (`source /opt/ros/humble/setup.bash`)
+- Python deps: `pip install -r requirements.txt`
+- A display for the MuJoCo viewer window (`echo $DISPLAY`); EGL for offscreen camera.
+
+### Build (once)
 ```bash
-pip install -r requirements.txt
+cd ros2_ws
+colcon build --merge-install          # --merge-install is required (see ARCHITECTURE.md)
 ```
 
-## Run
-
+### Launch (the ONE command)
 ```bash
-python app.py
+source /opt/ros/humble/setup.bash
+source ros2_ws/install/setup.bash
+export QUADBOT_ROOT=$(pwd)             # project root (the dir holding app/ and ros2_ws/)
+
+ros2 launch quadruped_bringup system.launch.py
 ```
 
-Then open **http://127.0.0.1:8080** in a browser. (Host/port in `app/config.yaml`.)
+This opens the **MuJoCo viewer window** with the quadruped **and** serves the
+operator GUI — the launch prints:
 
-The simulation + control loop run in a background thread at ~100 Hz control /
-500 Hz physics, fully decoupled from the GUI. Rendering uses MuJoCo's offscreen
-EGL renderer; `app.py` sets `MUJOCO_GL=egl` automatically.
+```
+   >>> Operator GUI:  http://127.0.0.1:8080  <<<
+```
+
+Open that URL. **Ctrl+C** stops every node cleanly.
+
+Options:
+- `ros2 launch quadruped_bringup system.launch.py rviz:=true` — also open RViz2
+  (map, scan, path, TF, camera; config in `quadruped_bringup/rviz/`).
+- `ros2 launch quadruped_bringup system.launch.py viewer:=false` — headless (no window).
+
+### Inspect the ROS graph
+```bash
+ros2 topic list          # /clock /camera/image_raw /scan /odom /map /path /cmd_vel /tf ...
+ros2 topic hz /scan      # live sensor rates
+ros2 action list         # /run_mission
+```
+
+Nodes: **quadruped_sim** (sim + gait, `/clock` source), **quadruped_autonomy**
+(mapper + planner + mission action, reused native classes via a `SimBridge`
+facade), **quadruped_gui_bridge** (Flask GUI backend as an rclpy node — the
+frontend is byte-identical to the native app).
+
+### Native single-process mode (still available)
+The pre-migration path also still works for a quick, ROS-free run:
+```bash
+python app.py     # -> http://127.0.0.1:8080
+```
 
 ---
 

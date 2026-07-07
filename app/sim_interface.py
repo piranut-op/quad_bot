@@ -33,8 +33,10 @@ _DAMP_KD = 4.0                      # joint damping used by e-stop / rest (Nm pe
 
 
 class SimInterface:
-    def __init__(self, cfg=CFG):
+    def __init__(self, cfg=CFG, viewer=False):
         self.cfg = cfg
+        self.viewer_enabled = bool(viewer)   # open the interactive MuJoCo window (ROS bringup)
+        self._viewer = None
         os.environ.setdefault("MUJOCO_GL", cfg["sim"].get("mujoco_gl", "egl"))
         self.m = mujoco.MjModel.from_xml_path(abspath(cfg["sim"]["world"]))
         self.d = mujoco.MjData(self.m)
@@ -96,6 +98,10 @@ class SimInterface:
         self._running = False
         self._thread = None
         self._render_i = 0
+        self.ros_mode = False                # when True, /cmd_vel (auto_cmd, m/s) drives
+                                             # ALL non-idle modes (teleop included)
+        self.on_tick = None                  # optional callback(self) run each loop iteration
+                                             # in the sim thread (ROS publishes from here)
         self.events.log("system", "sim initialised", self.d.time)
 
     # ================= lifecycle =================
@@ -110,6 +116,12 @@ class SimInterface:
         self._running = False
         if self._thread:
             self._thread.join(timeout=1.0)
+        if self._viewer is not None:
+            try:
+                self._viewer.close()
+            except Exception:
+                pass
+            self._viewer = None
 
     # ================= command API (thread-safe) =================
     def set_power(self, on):
@@ -247,6 +259,16 @@ class SimInterface:
             self.cam.render_overview(self.d)
         except Exception as e:
             self.events.log("fault", f"renderer warmup failed: {e}", self.d.time)
+        # open the interactive MuJoCo viewer IN THIS (loop) thread so its GL context
+        # and the offscreen camera renderer share the thread (both are thread-bound).
+        if self.viewer_enabled:
+            try:
+                import mujoco.viewer as mjv        # 'as' alias: do NOT shadow module-level `mujoco`
+                self._viewer = mjv.launch_passive(self.m, self.d)
+                self.events.log("system", "MuJoCo viewer window opened", self.d.time)
+            except Exception as e:
+                self.events.log("fault", f"viewer open failed: {e}", self.d.time)
+                self._viewer = None
         self.watchdog.beat()
         threading.Thread(target=self._watch_loop, daemon=True).start()
 
@@ -272,6 +294,16 @@ class SimInterface:
             self.batt.update(self.d.ctrl, self.d.qvel[6:18], self.outer_dt,
                              powered=(cmd["power"] and not cmd["estop"]))
             self._postprocess(cmd)
+            if self._viewer is not None and self._render_i % 3 == 0:   # ~33 Hz window refresh
+                if self._viewer.is_running():
+                    self._viewer.sync()
+                else:
+                    self._viewer = None             # user closed the window; run on headless
+            if self.on_tick is not None:            # ROS publishing (sim thread; no exec contention)
+                try:
+                    self.on_tick(self)
+                except Exception as e:
+                    self.auto_status = f"on_tick error: {e}"
             self.watchdog.beat()
             if self.cfg["sim"].get("realtime", True):
                 time.sleep(max(0.0, self.outer_dt - (time.time() - t0)))
@@ -352,6 +384,9 @@ class SimInterface:
         # resolve commanded velocity + whether the operator/autonomy wants motion
         if cmd["posture"] == "sit":
             vx = vy = wz = 0.0; moving = False
+        elif self.ros_mode:
+            vx, vy, wz = self.auto_cmd           # /cmd_vel (m/s) drives whenever powered;
+            moving = (abs(vx) + abs(vy) + abs(wz)) > 1e-3   # a staleness timeout zeros it
         elif cmd["mode"] in ("auto", "follow") and self.autopilot is not None:
             vx, vy, wz = self.auto_cmd
             moving = (abs(vx) + abs(vy) + abs(wz)) > 1e-3

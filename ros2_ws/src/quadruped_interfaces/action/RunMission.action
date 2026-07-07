@@ -1,0 +1,10 @@
+bool patrol
+---
+bool success
+string outcome
+string report_path
+---
+string state
+int32 done
+int32 total
+float64 dist_remaining

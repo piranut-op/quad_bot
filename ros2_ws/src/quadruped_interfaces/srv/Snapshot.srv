@@ -1,0 +1,5 @@
+string prefix
+---
+bool ok
+string path
+int32 marker

@@ -1,0 +1,83 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Global Options:
+    Fixed Frame: odom
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Plane Cell Count: 20
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Show Names: true
+    - Class: rviz_default_plugins/Map
+      Name: Map
+      Enabled: true
+      Topic:
+        Value: /map
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+      Color Scheme: map
+    - Class: rviz_default_plugins/LaserScan
+      Name: LaserScan
+      Enabled: true
+      Topic:
+        Value: /scan
+        Reliability Policy: Best Effort
+      Size (m): 0.05
+      Color: 0; 255; 0
+    - Class: rviz_default_plugins/Path
+      Name: Path
+      Enabled: true
+      Topic:
+        Value: /path
+        Reliability Policy: Reliable
+      Color: 25; 180; 255
+      Line Width: 0.05
+    - Class: rviz_default_plugins/Odometry
+      Name: Odometry
+      Enabled: true
+      Topic:
+        Value: /odom
+        Reliability Policy: Best Effort
+      Keep: 1
+      Shape:
+        Value: Arrow
+    - Class: rviz_default_plugins/PoseArray
+      Name: Movers
+      Enabled: true
+      Topic:
+        Value: /movers
+        Reliability Policy: Best Effort
+      Color: 255; 150; 0
+    - Class: rviz_default_plugins/PoseArray
+      Name: Markers
+      Enabled: true
+      Topic:
+        Value: /markers
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+      Color: 255; 220; 0
+    - Class: rviz_default_plugins/Image
+      Name: Camera
+      Enabled: true
+      Topic:
+        Value: /camera/image_raw
+        Reliability Policy: Best Effort
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 12
+      Focal Point:
+        X: 4
+        Y: 0
+        Z: 0
+      Pitch: 1.2
+      Yaw: 3.1
