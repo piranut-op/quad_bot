@@ -70,8 +70,9 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("viewer", default_value="true"),
         DeclareLaunchArgument("rviz", default_value="false"),
-        DeclareLaunchArgument("mode", default_value="mapping",
-                              description="mapping (slam) | navigation (amcl on a saved map)"),
+        DeclareLaunchArgument("mode", default_value="drive",
+                              description="drive (default: core system, current behavior) | "
+                                          "mapping (adds slam_toolbox) | navigation (adds amcl on a saved map)"),
         DeclareLaunchArgument("map", default_value="",
                               description="map name in maps/<name>.yaml for navigation mode"),
         SetEnvironmentVariable("QUADBOT_ROOT", root),

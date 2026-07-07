@@ -133,10 +133,11 @@ class AutonomyNode(Node):
         self.mission = Mission(self.bridge)
         self.bridge.mission = self.mission
 
-        # published outputs
-        # /map is owned by slam_toolbox (mapping) / map_server (navigation); the
-        # autonomy's own occupancy grid (RViz debug) goes on a separate topic.
-        self.pub_map = self.create_publisher(OccupancyGrid, "/autonomy_grid", LATCHED)
+        # published outputs. In mapping/navigation slam_toolbox / map_server own /map,
+        # so the autonomy's own occupancy grid goes on /autonomy_grid; in the default
+        # 'drive' mode nothing else owns /map, so publish there (map-save works too).
+        _map_topic = "/map" if os.environ.get("QUADBOT_MODE", "drive") == "drive" else "/autonomy_grid"
+        self.pub_map = self.create_publisher(OccupancyGrid, _map_topic, LATCHED)
         self.pub_path = self.create_publisher(Path, "/path", REL)
         self.pub_amap = self.create_publisher(String, "/autonomy_map", REL)   # GUI (web_state JSON)
         self.pub_status = self.create_publisher(String, "/mission_status", REL)

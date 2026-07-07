@@ -53,10 +53,51 @@ operator GUI — the launch prints:
 
 Open that URL. **Ctrl+C** stops every node cleanly.
 
-Options:
-- `ros2 launch quadruped_bringup system.launch.py rviz:=true` — also open RViz2
-  (map, scan, path, TF, camera; config in `quadruped_bringup/rviz/`).
-- `ros2 launch quadruped_bringup system.launch.py viewer:=false` — headless (no window).
+Options / modes:
+- **`mode:=drive`** (default) — core system, current behavior, full speed. All
+  operator features (teleop, missions, follow, inspect, no-go zones, reports).
+- **`mode:=mapping`** — adds **slam_toolbox** (online_async): drive (joystick /
+  keyboard) or run **Explore & Map** to build a map, then **save it by name**.
+- **`mode:=navigation map:=<name>`** — loads `maps/<name>` (nav2 map_server) and
+  localizes on it; every mission/patrol/inspect/follow works on the loaded map,
+  avoiding map-known static obstacles from the first plan + live moving obstacles.
+- `rviz:=true` — also open RViz2 (map, scan, path, TF, camera).
+- `viewer:=false` — headless (no MuJoCo window).
+
+### Virtual joysticks (web GUI)
+Two on-screen sticks in the DRIVE panel feed the **same** teleop channel as the
+keyboard, sampled at 20 Hz while held:
+- **LEFT stick — translate:** up/down = forward/back, left/right = strafe.
+- **RIGHT stick — yaw (horizontal only):** left/right = turn left/right.
+Drag with mouse or touch (both sticks work at once on multi-touch); release
+springs the knob back and zeroes that axis instantly. A 12 % deadzone
+(`gui.joystick.deadzone` in `app/config.yaml`) ignores tiny offsets. Response
+scales with the **Speed** slider + **Careful** mode. Sticks grey out and go inert
+when powered off, e-stopped, or in an autonomous state; e-stop zeroes mid-drag.
+
+### Map-once, navigate-forever workflow
+```bash
+# 1) MAP — build + save a map (drive with the joysticks or click Explore & Map)
+ros2 launch quadruped_bringup system.launch.py mode:=mapping
+#    ... in the GUI Map Manager: type a name -> Save  (writes maps/<name>.pgm+.yaml)
+
+# 2) NAVIGATE — reload that map and run missions on it (survives a full restart)
+ros2 launch quadruped_bringup system.launch.py mode:=navigation map:=<name>
+#    ... click 3+ waypoints (mark one Inspect) -> Execute; the robot localizes,
+#        avoids the map-known static obstacle from the first plan, and dodges
+#        live moving obstacles.
+```
+The **Map Manager** panel (below the map) shows the current mode, coverage %,
+**Explore & Map** start/stop, a map name field + **Save**, and a **Load / Delete**
+dropdown of `maps/`. Every save/load/mode/localization change is logged to the
+status log + CSV.
+
+> **Localization note (Path A honesty):** AMCL was integrated (nav2_amcl +
+> map_server) and localizes on a loaded map, but on this feature-sparse arena it
+> would not hold a stable pose through a full autonomous mission across two drift
+> tunings, so `sim.localization_source` **defaults to `ground_truth`** (the spec's
+> documented fallback). Set it to `amcl` to use AMCL. SLAM/AMCL require this ROS 2
+> stack. See `docs/ARCHITECTURE.md` → "Localization: AMCL attempts & fallback".
 
 ### Inspect the ROS graph
 ```bash

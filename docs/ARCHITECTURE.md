@@ -178,6 +178,83 @@ flags; a cancelable mission with progress feedback).
   yaw-rotated frame — the most faithful representation and it round-trips exactly
   back to the reused `Mapper`.
 
+## Part 2 — Virtual joysticks + Mapping/Navigation modes
+
+Extension on top of the hybrid ROS 2 system; the gait controller is untouched.
+
+### Virtual joysticks (frontend only)
+- Two SVG sticks in the DRIVE panel. They feed the **same** `POST /api/cmd
+  {mode:"teleop", teleop:[vx,vy,yaw]}` channel as the keyboard — **no new command
+  path**. A unified `currentTeleop()` merges keyboard ∪ joystick; a held stick
+  **overrides its own axes** while pressed, keyboard resumes on release.
+- Pointer Events + `setPointerCapture` (drag tracks outside the circle),
+  `touch-action:none`, multi-touch (both sticks at once). Sampled/sent by a fixed
+  **20 Hz pump** while held (never per pointer-move); release springs the knob to
+  centre and zeroes that axis immediately. 12 % deadzone (`gui.joystick.deadzone`).
+  Greyed + inert when off / e-stopped / autonomous; e-stop force-releases mid-drag.
+
+### Modes (launch arg `mode:=drive|mapping|navigation`)
+- **drive** (default): sim + autonomy + gui only. Preserves current behavior and
+  the full sim rate. Autonomy publishes its native occupancy on `/map`.
+- **mapping**: + `slam_toolbox` (online_async) owns `map→odom` and publishes `/map`;
+  autonomy's own grid moves to `/autonomy_grid`. `Explore & Map` (frontier) or
+  manual driving builds it; **Save** → `nav2_map_saver` → `maps/<name>.pgm+.yaml`.
+- **navigation** (`map:=<name>`): + `nav2 map_server` (loads the map on `/map`) +
+  `nav2_amcl` + lifecycle manager. The saved map is also **seeded into the reused
+  `Mapper`'s log-odds grid** (`seed_static_map`) as a static layer, so A* avoids
+  map-known obstacles **from the first plan**; live `/scan` keeps adding moving
+  obstacles + no-go zones on top (layered costmap in the native mapper).
+
+### Corrected pose (the SLAM/AMCL seam)
+In mapping and navigation, the reused Mapper/Mission run on the **corrected**
+`map→base_link` (TF), not raw odom — `on_odom` is gated off and a 20 Hz timer
+pulls the pose from TF (`use_map_pose`). This is why noisy odom is harmless when
+localization holds: the controller only uses velocity + relative geometry (same
+insight as the M4 estimator seam).
+
+### Explore & Map (frontier, reuses planner + mission)
+`/explore` (Bool) toggles it. `_pick_frontier` clusters free-adjacent-to-unknown
+cells **inside an arena ROI** (so frontiers get exhausted → termination, not
+chased into open space) and drives to the **largest** reachable cluster centroid
+via the existing Mission/Planner (with avoidance + self-right). Stops on
+no-frontiers / coverage / time limit **or operator stop → returns home**.
+
+### New topics/params (Part 2)
+`/explore` (Bool, GUI→autonomy) · `/initialpose` (autonomy→AMCL seed) ·
+`/ground_truth_pose` (sim→autonomy, AMCL seed + gt-localization) ·
+`/autonomy_grid` (native grid when slam/map_server own `/map`).
+Config: `sim.odom_source` (ground_truth|noisy), `sim.localization_source`
+(ground_truth|amcl), `sim.odom_drift`, `gui.joystick.{deadzone,rate_hz}`.
+
+### Localization: AMCL attempts & fallback (per the 2-attempt rule)
+AMCL localizes on a loaded map in isolation (tracked ground truth to **0.117 m**
+during a manual teleop lap). But through a **full autonomous mission** it diverged:
+- **Attempt 1** — `odom_drift = 0.03` (systematic rotating-odom model): AMCL
+  diverged to **~4 m**; the mission could not track its waypoints.
+- **Attempt 2** — `odom_drift = 0.006` (gentler): still diverged to **~5 m**.
+Root cause: the arena map is **feature-sparse** (a single obstacle corridor, ~636
+occupied cells) — too few distinct scan features for AMCL's particle filter to
+hold a lock while noisy odom accumulates, especially through turns.
+**Resolution (spec-sanctioned):** fall back to `localization_source: ground_truth`
+for navigation (sim publishes clean odom in that mode); the seeded static map +
+live-scan avoidance + all missions/inspect/follow then work reliably. AMCL +
+map_server still launch in navigation mode (their TF/estimate available for
+display/RViz); they are simply not in the control path. Set
+`sim.localization_source: amcl` to re-enable AMCL in the loop.
+
+### Sim rate note
+Under the 3-node ROS load the single-threaded MuJoCo loop runs at ~0.35× wall
+time (unchanged by adding slam — it's executor/GIL contention, not slam CPU).
+Physics is deterministic per step, so this is a wall-clock effect only; the
+timing-calibrated regression needs proportionally longer settle windows (2 items
+— e-stop collapse-transient and the map-refresh check — flake on the fixed windows
+but pass with a 3.5 s / 3 s settle, verified).
+
 ## Reversals log
 
-*(none — every migrated component reached parity; nothing was reverted.)*
+- **Navigation localization: AMCL → ground_truth.** AMCL could not hold a stable
+  pose through an autonomous mission on the sparse arena map after 2 tuning
+  attempts (see above), so per the 2-attempt rule navigation localizes on ground
+  truth by default. Everything else in navigation (map load, static-map seeding,
+  layered planning, missions/inspect/follow, moving-obstacle avoidance) is
+  unchanged and working. Re-enable via `sim.localization_source: amcl`.
