@@ -85,6 +85,27 @@
       <div class="gaits" id="gaits"></div>
       <div class="slider-row"><label>Speed</label>
         <input type="range" id="sp-speed" min="0" max="100" value="70"/><span id="sp-speed-v">70%</span></div>
+      <div class="joysticks" id="joysticks">
+        <div class="joy" id="joy-left" data-stick="L">
+          <div class="joy-title">MOVE</div>
+          <svg class="joy-svg" viewBox="0 0 100 100">
+            <circle class="joy-outer" cx="50" cy="50" r="47"/>
+            <line class="joy-cross" x1="50" y1="12" x2="50" y2="88"/>
+            <line class="joy-cross" x1="12" y1="50" x2="88" y2="50"/>
+            <circle class="joy-knob" cx="50" cy="50" r="19"/>
+          </svg>
+          <div class="joy-read" id="joy-left-read">vx 0.00 · vy 0.00</div>
+        </div>
+        <div class="joy" id="joy-right" data-stick="R">
+          <div class="joy-title">TURN</div>
+          <svg class="joy-svg" viewBox="0 0 100 100">
+            <circle class="joy-outer" cx="50" cy="50" r="47"/>
+            <line class="joy-cross" x1="12" y1="50" x2="88" y2="50"/>
+            <circle class="joy-knob" cx="50" cy="50" r="19"/>
+          </svg>
+          <div class="joy-read" id="joy-right-read">yaw 0.00</div>
+        </div>
+      </div>
       <div class="dpad">
         <button class="btn dp" data-k="Q">⟲</button>
         <button class="btn dp" data-k="W">▲</button>

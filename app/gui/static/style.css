@@ -78,3 +78,18 @@ button{font-family:inherit}
 .log .e{padding:2px 4px;border-bottom:1px solid #ffffff08;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .log .e .t{color:var(--muted)} .log .e.fall,.log .e.estop,.log .e.fault{color:var(--bad)}
 .log .e.waypoint,.log .e.inspect{color:var(--accent)} .log .e.power,.log .e.mode{color:var(--amber)}
+
+/* ---- virtual joysticks ---- */
+.joysticks{display:flex;gap:10px;margin:6px 0 8px;justify-content:center}
+.joy{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;max-width:160px;user-select:none}
+.joy-title{font-size:10px;letter-spacing:1px;color:var(--muted)}
+.joy-svg{width:100%;aspect-ratio:1;max-width:150px;touch-action:none;cursor:grab;display:block}
+.joy-svg:active{cursor:grabbing}
+.joy-outer{fill:#0a0e14;stroke:var(--edge);stroke-width:2}
+.joy-cross{stroke:#ffffff10;stroke-width:1.5}
+.joy-knob{fill:var(--accent2);stroke:var(--accent);stroke-width:1.5;transition:none;filter:drop-shadow(0 2px 4px #0008)}
+.joy-read{font-size:11px;font-variant-numeric:tabular-nums;color:var(--txt)}
+.joy.held .joy-knob{fill:var(--accent)}
+/* inactive (not manual-driving / off / e-stopped): greyed + inert */
+.joysticks.disabled{opacity:.4;pointer-events:none;filter:grayscale(.7)}
+.joysticks.disabled .joy-read{color:var(--muted)}

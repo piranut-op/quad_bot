@@ -13,21 +13,38 @@ let tool = "waypoint";
 let recording = false;
 let arucoOn = true;
 
-// ---------------- teleop (keyboard + on-screen dpad) ----------------
+// ---------------- teleop (keyboard + on-screen dpad + virtual joysticks) ----------------
 const keys = new Set();
 const KEYMAP = {  // key -> [axis, value];  axis 0=vx,1=vy,2=yaw
   "W":[0,1], "S":[0,-1], "A":[1,1], "D":[1,-1], "Q":[2,1], "E":[2,-1] };
-function sendTeleop(){
+const JCFG = (CFG.gui && CFG.gui.joystick) || {deadzone:0.12, rate_hz:20};
+const joy = { L:{x:0,y:0,held:false}, R:{x:0,y:0,held:false} };   // normalized -1..1
+
+// sticks/teleop are LIVE only during manual driving: powered, not e-stopped,
+// and not in an autonomous state (auto/follow). idle/teleop/mapping are manual.
+function sticksActive(){ return !!S.power && !S.estop && S.mode!=="auto" && S.mode!=="follow"; }
+
+// unified command = keyboard, with a held joystick OVERRIDING its axes
+function currentTeleop(){
   const t=[0,0,0];
   for(const k of keys){ const m=KEYMAP[k]; if(m) t[m[0]]+=m[1]; }
-  post({mode:"teleop", teleop:t});
+  if(joy.L.held){ t[0] = -joy.L.y; t[1] = -joy.L.x; }   // up=+fwd, left=+strafe
+  if(joy.R.held){ t[2] = -joy.R.x; }                    // right stick right = turn right
+  return t.map(v=> Math.max(-1, Math.min(1, v)));
 }
+function emitTeleop(){ const t=currentTeleop(); post({mode:"teleop", teleop:t}); readouts(t); }
+function readouts(t){
+  t = t || currentTeleop();
+  $("#joy-left-read").textContent = `vx ${t[0].toFixed(2)} · vy ${t[1].toFixed(2)}`;
+  $("#joy-right-read").textContent = `yaw ${t[2].toFixed(2)}`;
+}
+// keyboard
 function keyDown(k){
   k=k.toUpperCase();
   if(k===" "){ toggleEstop(true); return; }
-  if(KEYMAP[k] && !keys.has(k)){ keys.add(k); sendTeleop(); }
+  if(KEYMAP[k] && !keys.has(k)){ keys.add(k); emitTeleop(); }
 }
-function keyUp(k){ k=k.toUpperCase(); if(keys.delete(k)) sendTeleop(); }
+function keyUp(k){ k=k.toUpperCase(); if(keys.delete(k)) emitTeleop(); }
 document.addEventListener("keydown", e=>{ if(e.repeat) return;
   if(e.key===" "){e.preventDefault(); keyDown(" ");} else keyDown(e.key); });
 document.addEventListener("keyup", e=> keyUp(e.key));
@@ -38,6 +55,61 @@ document.querySelectorAll(".dp").forEach(b=>{
   const up=e=>{e.preventDefault(); if(k!==" ") keyUp(k);};
   b.addEventListener("mousedown",dn); b.addEventListener("mouseup",up);
   b.addEventListener("mouseleave",up); b.addEventListener("touchstart",dn); b.addEventListener("touchend",up);
+});
+
+// ---- virtual joysticks (Pointer Events + capture, multi-touch, 20 Hz sample) ----
+const KNOB_TRAVEL = 28;   // viewBox units: knob edge reaches the ring at full deflection
+let jpump = null;
+function startPump(){ if(!jpump) jpump = setInterval(pump, 1000/(JCFG.rate_hz||20)); }
+function pump(){
+  if(!joy.L.held && !joy.R.held){ clearInterval(jpump); jpump=null; return; }
+  if(!sticksActive()){ releaseAll(); return; }   // e-stop/off/auto mid-drag -> zero now
+  emitTeleop();
+}
+function releaseAll(){
+  ["L","R"].forEach(s=>{ joy[s].held=false; joy[s].x=0; joy[s].y=0; });
+  document.querySelectorAll(".joy").forEach(el=>{ el.classList.remove("held");
+    const kn=el.querySelector(".joy-knob"); kn.setAttribute("cx",50); kn.setAttribute("cy",50); });
+  if(jpump){ clearInterval(jpump); jpump=null; }
+  emitTeleop();
+}
+document.querySelectorAll(".joy").forEach(el=>{
+  const s = el.dataset.stick, horiz = (s==="R");
+  const svg = el.querySelector(".joy-svg"), knob = el.querySelector(".joy-knob");
+  let pid = null;
+  function apply(nx, ny){
+    if(horiz) ny = 0;
+    knob.setAttribute("cx", 50 + nx*KNOB_TRAVEL);   // knob follows pointer (raw)
+    knob.setAttribute("cy", 50 + ny*KNOB_TRAVEL);
+    let cx = nx, cy = ny;
+    if(Math.hypot(nx, ny) < JCFG.deadzone){ cx = 0; cy = 0; }   // deadzone -> zero command
+    joy[s].x = cx; joy[s].y = cy;
+  }
+  function fromEvent(e){
+    const r = svg.getBoundingClientRect(), R = r.width/2;
+    let dx = (e.clientX-(r.left+R))/R, dy = (e.clientY-(r.top+R))/R;
+    if(horiz) dy = 0;
+    const mag = Math.hypot(dx, dy);
+    if(mag > 1){ dx/=mag; dy/=mag; }   // clamp to outer radius
+    return [dx, dy];
+  }
+  svg.addEventListener("pointerdown", e=>{
+    if(!sticksActive() || pid!==null) return;
+    e.preventDefault(); pid = e.pointerId;
+    try{ svg.setPointerCapture(pid); }catch(_){}
+    joy[s].held = true; el.classList.add("held");
+    apply(...fromEvent(e)); startPump(); emitTeleop();
+  });
+  svg.addEventListener("pointermove", e=>{ if(pid===e.pointerId) apply(...fromEvent(e)); });
+  const release = e=>{
+    if(pid!==e.pointerId) return;
+    try{ svg.releasePointerCapture(pid); }catch(_){}
+    pid = null; joy[s].held = false; el.classList.remove("held");
+    knob.setAttribute("cx",50); knob.setAttribute("cy",50); joy[s].x=0; joy[s].y=0;   // spring back
+    emitTeleop();   // that axis -> zero immediately
+  };
+  svg.addEventListener("pointerup", release);
+  svg.addEventListener("pointercancel", release);
 });
 
 // ---------------- top controls ----------------
@@ -219,6 +291,11 @@ function telem(){
   document.querySelectorAll(".mode").forEach(m=> m.classList.toggle("active", m.dataset.mode===S.mode ||
     (m.dataset.mode==="stand" && S.posture==="stand" && S.mode==="idle")));
   document.querySelectorAll("[data-gait]").forEach(g=> g.classList.toggle("active", g.dataset.gait===S.gait));
+  // joysticks: grey + inert outside manual driving / off / e-stopped; e-stop
+  // also force-releases any knob held mid-drag
+  const active = sticksActive();
+  $("#joysticks").classList.toggle("disabled", !active);
+  if(!active && (joy.L.held || joy.R.held)) releaseAll();
   // proximity indicator + camera badge
   $("#prox").classList.toggle("warn", !!S.proximity_warn);
   const badge=$("#cam-badge");

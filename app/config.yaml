@@ -104,3 +104,6 @@ gui:
   host: "127.0.0.1"
   port: 8080
   state_rate_hz: 20               # telemetry/state push rate to the browser
+  joystick:
+    deadzone: 0.12                # below this fraction of the outer radius -> zero
+    rate_hz: 20                   # sample/send rate while a stick is held
